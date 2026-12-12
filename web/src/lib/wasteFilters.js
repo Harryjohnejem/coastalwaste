@@ -94,6 +94,26 @@ function detectionTime(det) {
   return Number.isNaN(t) ? null : t;
 }
 
+/** The system's day (Asia/Manila), whatever time zone this browser uses. */
+export const SYSTEM_TIME_ZONE = 'Asia/Manila';
+
+/** "YYYY-MM-DD" of a moment in Asia/Manila. */
+export function manilaDateKey(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: SYSTEM_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(date);
+  const get = (type) => parts.find((p) => p.type === type)?.value || '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+/** Manila calendar day of a record: detected_at is already Manila time ("YYYY-MM-DD HH:MM:SS"). */
+function detectionDateKey(det) {
+  const local = String(det?.detected_at || '');
+  if (/^\d{4}-\d{2}-\d{2}/.test(local)) return local.slice(0, 10);
+  const t = detectionTime(det);
+  return t == null ? null : manilaDateKey(new Date(t));
+}
+
 export function inDateRange(det, filters) {
   const range = filters?.dateRange || 'All Dates';
   if (!range || range === 'All Dates') return true;
@@ -105,8 +125,9 @@ export function inDateRange(det, filters) {
   const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const day = 86400000;
 
-  if (range === 'Today') return t >= startToday;
-  if (range === 'Yesterday') return t >= startToday - day && t < startToday;
+  // Today / Yesterday follow the Manila calendar day, so they reset at midnight PH time.
+  if (range === 'Today') return detectionDateKey(det) === manilaDateKey();
+  if (range === 'Yesterday') return detectionDateKey(det) === manilaDateKey(new Date(Date.now() - day));
   if (range === 'Last 7 Days') return t >= startToday - 7 * day;
   if (range === 'Last 30 Days') return t >= startToday - 30 * day;
   if (range === 'This Month') {
@@ -131,11 +152,13 @@ export function inDateRange(det, filters) {
 }
 
 export function locationOf(det) {
-  if (det.location) return det.location;
-  const sector = String(det.sector || '');
-  if (sector.includes('B') || sector.includes('A')) return 'Paco Beach';
+  const raw = String(det?.location || '').trim();
+  if (/^paco(\s+beach)?$/i.test(raw)) return 'Paco Beach';
+  if (raw) return raw;
+  const sector = String(det?.sector || '');
+  if (/^paco(\s+beach)?$/i.test(sector) || sector.includes('B') || sector.includes('A')) return 'Paco Beach';
   if (sector.includes('E') || sector.includes('F')) return 'B-MEG Zone 4';
-  return det.sector || 'Paco Beach';
+  return det?.sector || 'Paco Beach';
 }
 
 export function filterDetections(list, filters) {

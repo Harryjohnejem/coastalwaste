@@ -5,18 +5,19 @@ import FilterBar from './FilterBar';
 import SnapshotViewer from './SnapshotViewer';
 import MissedDetectionReview from './MissedDetectionReview';
 import TableSelectAll from '../common/TableSelectAll';
-import { deleteDetection, deleteDetections, moveDetectionToReview } from '../../api/detections';
+import { deleteDetection, deleteDetections, listDetections, moveDetectionToReview } from '../../api/detections';
 import { STATUS, statusClassOf, statusLabelOf, statusTitleOf } from '../../lib/wasteStatus';
 import { confirmThenRun } from '../../stores/useNoticeStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import { useCameraStore } from '../../stores/useCameraStore';
 import { useAuthStore } from '../../stores/useAuthStore';
-import { useFocusStore } from '../../stores/useFocusStore';
+import { DETECTIONS_DATE_KEY, useFocusStore } from '../../stores/useFocusStore';
 import { notice } from '../../stores/useNoticeStore';
 import {
   classifyWaste,
   filterDetections,
   locationOf,
+  manilaDateKey,
 } from '../../lib/wasteFilters';
 import {
   datasetAttributionOf,
@@ -24,6 +25,14 @@ import {
   detectionSourceOf,
   trainingDatasetLabelOf,
 } from '../../lib/datasetSource';
+
+/** "Thursday, December 10, 2026" for a Manila date key. */
+function dayTitle(key) {
+  const date = new Date(`${key}T12:00:00+08:00`);
+  return Number.isNaN(date.getTime())
+    ? key
+    : date.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+}
 
 const INITIAL_FILTERS = {
   dateRange: 'All Dates',
@@ -46,8 +55,9 @@ function EyeIcon() {
   );
 }
 
-/** Show date beside time (e.g. 2026-07-25 14:32:08). */
+/** Show date beside time (e.g. 2026-07-25 14:32:08), in Philippine time like the server. */
 function formatDetectedAt(d) {
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(String(d?.detected_at || ''))) return d.detected_at;
   const iso = d?.detected_at_iso;
   if (iso) {
     const dt = new Date(iso);
@@ -64,6 +74,32 @@ function formatDetectedAt(d) {
   return d?.detected_at || '—';
 }
 
+/**
+ * Filters handed over by the Main Dashboard (Detections Today card, waste type
+ * links). Read once from sessionStorage and kept for a few seconds, so React's
+ * double render / remount during the page switch still sees them.
+ */
+let handoff = null;
+function handoffFilters() {
+  try {
+    const date = sessionStorage.getItem(DETECTIONS_DATE_KEY);
+    const subtype = sessionStorage.getItem('tidalwatch-detections-subtype');
+    if (date || subtype) {
+      sessionStorage.removeItem(DETECTIONS_DATE_KEY);
+      sessionStorage.removeItem('tidalwatch-detections-subtype');
+      handoff = {
+        at: Date.now(),
+        filters: date ? { ...INITIAL_FILTERS, dateRange: date } : { ...INITIAL_FILTERS, wasteSubtype: subtype },
+      };
+    }
+  } catch {
+    /* ignore */
+  }
+  if (handoff && Date.now() - handoff.at < 5000) return handoff.filters;
+  handoff = null;
+  return null;
+}
+
 export default function WasteDetectionsModule() {
   const apiDetections = useSettingsStore((s) => s.detections);
   const detectionsLoading = useSettingsStore((s) => s.detectionsLoading);
@@ -75,22 +111,11 @@ export default function WasteDetectionsModule() {
   const user = useAuthStore((s) => s.user);
   const fetchStats = useSettingsStore((s) => s.fetchStats);
   const cameras = useCameraStore((s) => s.cameras);
-  // Today's Report can open this page already filtered to one waste type.
-  const [filters, setFilters] = useState(() => {
-    try {
-      const subtype = sessionStorage.getItem('tidalwatch-detections-subtype');
-      if (subtype) {
-        sessionStorage.removeItem('tidalwatch-detections-subtype');
-        return { ...INITIAL_FILTERS, wasteSubtype: subtype };
-      }
-    } catch {
-      /* ignore */
-    }
-    return INITIAL_FILTERS;
-  });
+  // Today's Report can open this page already filtered (today only, or one waste type).
+  const [filters, setFilters] = useState(() => handoffFilters() || INITIAL_FILTERS);
   const [viewing, setViewing] = useState(null);
   const [tab, setTab] = useState(() => (
-    sessionStorage.getItem('tidalwatch-detections-tab') === 'review' ? 'review' : 'detections'
+    !handoffFilters() && sessionStorage.getItem('tidalwatch-detections-tab') === 'review' ? 'review' : 'detections'
   ));
   const [busyId, setBusyId] = useState(null);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
@@ -106,7 +131,7 @@ export default function WasteDetectionsModule() {
       if (tab === 'review') cancelDetectionsFetch();
       return undefined;
     }
-    fetchDetections(50);
+    fetchDetections(1000);
     fetchStats();
     if (!pageVisible) return undefined;
     // Rows refresh every 2 s, same as the Detection Log, so both stay in step.
@@ -114,7 +139,7 @@ export default function WasteDetectionsModule() {
     let tick = 0;
     const timer = setInterval(() => {
       tick += 1;
-      fetchDetections(50);
+      fetchDetections(1000);
       if (tick % 2 === 0) fetchStats();
     }, 2000);
     return () => clearInterval(timer);
@@ -128,7 +153,48 @@ export default function WasteDetectionsModule() {
     [apiDetections],
   );
 
-  const rows = useMemo(() => filterDetections(source, filters), [source, filters]);
+  // Today: every record of the current Manila day straight from the server,
+  // refreshed every 2 s. The day key changes at midnight, so the list and
+  // count start fresh by themselves. All Dates loads the saved records,
+  // including older days, so their snapshots stay in this list.
+  const todayMode = tab === 'detections' && filters.dateRange === 'Today';
+  const [todayRows, setTodayRows] = useState(null);
+  const [todayKey, setTodayKey] = useState(() => manilaDateKey());
+  useEffect(() => {
+    if (!token || !todayMode) {
+      setTodayRows(null);
+      return undefined;
+    }
+    let alive = true;
+    let running = false;
+    const load = async () => {
+      if (running) return;
+      running = true;
+      try {
+        const data = await listDetections(1000, { date: 'today' });
+        if (!alive) return;
+        const list = Array.isArray(data) ? data : data?.data || [];
+        setTodayRows(list.filter((row) => Number.isInteger(Number(row?.id))));
+        setTodayKey(manilaDateKey());
+      } catch {
+        // Keep the last list; the next tick tries again.
+      } finally {
+        running = false;
+      }
+    };
+    load();
+    if (!pageVisible) return () => { alive = false; };
+    const timer = setInterval(load, 2000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [token, todayMode, pageVisible]);
+
+  const listSource = todayMode && todayRows ? todayRows : source;
+  // todayKey: re-run the Manila "Today" check when the day changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => filterDetections(listSource, filters), [listSource, filters, todayKey]);
   // Opened from a notification: show this record and flash it.
   const focusId = useFocusStore((s) => s.detectionId);
   const [flashId, setFlashId] = useState(null);
@@ -227,7 +293,7 @@ export default function WasteDetectionsModule() {
         detections: state.detections.filter((item) => item.id !== row.id),
       }));
       fetchStats();
-      fetchDetections(50);
+      fetchDetections(1000);
     }
     setBusyId(null);
   };
@@ -278,7 +344,7 @@ export default function WasteDetectionsModule() {
       }));
       setSelectedIds(new Set());
       fetchStats();
-      fetchDetections(50);
+      fetchDetections(1000);
     }
     setBusyId(null);
   };
@@ -327,8 +393,17 @@ export default function WasteDetectionsModule() {
         filters={filters}
         onChange={setFilters}
         cameras={cameras}
-        detections={source}
+        detections={listSource}
       />
+      {todayMode ? (
+        <div className="det-today-banner" role="status">
+          <b>Detections Today · {dayTitle(todayKey)}</b>
+          <span>
+            {todayRows === null ? "Loading today's records…" : `${rows.length} record${rows.length === 1 ? '' : 's'} shown`}
+            {' '}· Philippine time (Asia/Manila). The list starts fresh at midnight; older records stay under All Dates.
+          </span>
+        </div>
+      ) : null}
 
       <section className="panel det-table-panel">
         <div className="panel-head">
@@ -479,6 +554,18 @@ export default function WasteDetectionsModule() {
                       )}
                       {d.status === STATUS.VERIFIED && d.cleaning_verified_by ? (
                         <span className="det-status-by">by {d.cleaning_verified_by}</span>
+                      ) : null}
+                      {d.status === STATUS.VERIFIED && d.cleaning_photo_url ? (
+                        <a
+                          className="det-status-photo"
+                          href={d.cleaning_photo_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={d.cleaning_note ? `Implementor note: ${d.cleaning_note}` : 'Photo after collection, sent by the implementor (verified by the BSI)'}
+                        >
+                          <img src={d.cleaning_photo_url} alt="" loading="lazy" />
+                          Cleaning photo{d.cleaning_task_id ? ` · task #${d.cleaning_task_id}` : ''}
+                        </a>
                       ) : null}
                     </td>
                     {isAdmin ? (

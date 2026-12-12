@@ -10,6 +10,7 @@ import FilterSelect from '../common/FilterSelect';
 import { readHitLimit } from '../common/HitLimitSelect';
 import TablePager, { readPageSize, savePageSize } from '../common/TablePager';
 import Modal from '../common/Modal';
+import { BeforeTrainingMetrics, LatestModelMetrics, useModelMetrics } from './ModelMetricsPanel';
 import TableSelectAll from '../common/TableSelectAll';
 import {
   deleteMissedDetections,
@@ -390,6 +391,7 @@ export default function MissedDetectionReview({ cameras = [] }) {
   });
   const [approvedHits, setApprovedHits] = useState([]);
   const [approvedClassOpen, setApprovedClassOpen] = useState(false);
+  const modelMetrics = useModelMetrics(approvedClassOpen && isAdmin);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
@@ -457,7 +459,7 @@ export default function MissedDetectionReview({ cameras = [] }) {
     loadAbortRef.current = controller;
     loadInFlight.current = true;
     try {
-      const params = { page, per_page: pageSize, page_size: rowsPerPage, per_class: 1, ...reviewParams(filters) };
+      const params = { page, per_page: rowsPerPage, ...reviewParams(filters) };
       const payload = await listMissedDetections(params, { signal: controller.signal });
       setReports(Array.isArray(payload?.data) ? payload.data : []);
       setCounts({ ...EMPTY_COUNTS, ...(payload?.counts || {}) });
@@ -476,7 +478,7 @@ export default function MissedDetectionReview({ cameras = [] }) {
         if (!silent) setLoading(false);
       }
     }
-  }, [filters, page, pageSize, rowsPerPage]);
+  }, [filters, page, rowsPerPage]);
 
   const loadTraining = useCallback(async ({ validate = false } = {}) => {
     if (!isAdmin) return null;
@@ -623,8 +625,6 @@ export default function MissedDetectionReview({ cameras = [] }) {
     try {
       const ids = await listMissedDetectionIds({
         ...reviewParams(filters),
-        per_class: 1,
-        per_page: pageSize,
       });
       setSelectedIds(new Set(ids));
     } catch (err) {
@@ -1518,6 +1518,7 @@ export default function MissedDetectionReview({ cameras = [] }) {
         </div>
         <div className="modal-body approved-class-modal">
           <p>Live counts include valid approved samples. Training requires {sampleLimit.toLocaleString('en-US')} per class.</p>
+          <div className="approved-class-top">
           {isAdmin ? <div className={`approved-class-limit${sampleLimitSaving ? ' is-saving' : ''}`} aria-busy={sampleLimitSaving}>
             <FilterSelect
               id="approved-class-limit"
@@ -1529,9 +1530,12 @@ export default function MissedDetectionReview({ cameras = [] }) {
               }))}
               onChange={changeSampleLimit}
             />
-          </div> : null}
+          </div> : <div />}
+            {isAdmin ? <LatestModelMetrics metrics={modelMetrics} /> : null}
+          </div>
           <div className="approved-class-table-wrap" role="region" aria-label="Approved sample counts by waste class" tabIndex={0}>
             <table className="approved-class-table">
+              <colgroup><col className="ac-col-class" /><col className="ac-col-approved" /><col className="ac-col-required" /><col className="ac-col-status" /></colgroup>
               <thead>
                 <tr><th scope="col">Waste class</th><th scope="col">Approved samples</th><th scope="col">Required</th><th scope="col">Status</th></tr>
               </thead>
@@ -1553,6 +1557,7 @@ export default function MissedDetectionReview({ cameras = [] }) {
               </tbody>
             </table>
           </div>
+          {isAdmin ? <BeforeTrainingMetrics metrics={modelMetrics} sampleLimit={sampleLimit} /> : null}
         </div>
       </Modal>
 

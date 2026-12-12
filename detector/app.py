@@ -1558,6 +1558,12 @@ def _record_debug(fields: dict[str, object]) -> None:
         print(f"{key}={value}")
 
 
+# Before a track is saved, a different class must win LABEL_SWITCH_VOTES of the
+# last 5 looks (or beat the current label by LABEL_SWITCH_MARGIN at 80%+).
+LABEL_SWITCH_VOTES = 3
+LABEL_SWITCH_MARGIN = 0.05
+
+
 def update_tracks(
     tracks: dict[int, dict[str, Any]],
     boxes: list[dict[str, Any]],
@@ -1616,14 +1622,20 @@ def update_tracks(
                 "best_conf": score,
                 "class_votes": votes,
             }
+        elif state.get("locked_class"):
+            # Saved: the label is the record's class and never flips again.
+            if model_class != state["locked_class"]:
+                box["class"] = state["locked_class"]
+                box["raw_class"] = str(state["locked_class"]).lower()
+                box["label_held"] = True
         elif state["class"] != model_class:
-            # One noisy frame must not rename the object, but a sure or repeated
-            # new class must win quickly (each frame takes a few seconds here).
+            # One noisy look must not rename the object. A new class wins only
+            # when it takes most of the recent looks (3 of the last 5) or is
+            # clearly surer (80%+ and 5 points above the current label).
             held_best = float(class_best.get(state["class"]) or 0)
-            recent = list(votes)[-2:]
-            repeated = len(recent) == 2 and all(name == model_class for name in recent)
-            sure = score >= record_conf and score > held_best
-            if repeated or sure:
+            majority = sum(1 for name in votes if name == model_class) >= LABEL_SWITCH_VOTES
+            sure = score >= record_conf and score >= held_best + LABEL_SWITCH_MARGIN
+            if majority or sure:
                 state["class"] = model_class
                 state["frames"] = 0
                 state["display_hits"] = 0
@@ -1703,6 +1715,8 @@ def confirmed_events(
                 state["snapshot_saved"] = bool(dup.get("snapshot_saved") or state.get("snapshot_saved"))
                 if isinstance(dup.get("saved_id"), int):
                     state["saved_id"] = dup["saved_id"]
+                if dup.get("locked_class"):
+                    lock_track_label(state, dup["locked_class"])
                 box["confirmed"] = False
                 continue
         events.append(box)
@@ -1773,8 +1787,26 @@ _STEADY_CLASSES = {
 
 
 def overlay_hold_seconds(configured: float) -> float:
-    """Keep the box through a few missed looks. Three seconds was too short."""
+    """How long ByteTrack state (IDs, "recorded") survives missed looks.
+
+    This is identity memory only, so the same object keeps its record. It is
+    not how long a box stays on screen: see hud_hold_seconds.
+    """
     return max(OVERLAY_HOLD_S, float(configured))
+
+
+# A held box (object not found in this frame) stays on screen for about two
+# inference cycles, never longer than HUD_HOLD_MAX_S. Removed waste disappears
+# from the live overlay within seconds instead of lingering for 16 s.
+HUD_HOLD_MIN_S = 2.5
+HUD_HOLD_MAX_S = 6.0
+
+
+def hud_hold_seconds(cycle_s: float | None, tracking_hold_s: float) -> float:
+    """Seconds a missed object's last box stays drawn on the live overlay."""
+    cycle = max(0.0, float(cycle_s or 0.0))
+    hold = max(HUD_HOLD_MIN_S, 2.2 * cycle)
+    return min(HUD_HOLD_MAX_S, hold, max(HUD_HOLD_MIN_S, float(tracking_hold_s)))
 
 
 def adopt_existing_tracks(
@@ -2206,6 +2238,41 @@ def _start_json_job(url: str, payload: dict[str, Any], headers: dict[str, str], 
     return job
 
 
+def _saved_classes_from_body(body: dict[str, Any] | None) -> dict[int, str]:
+    """Track id -> class of the saved record (Laravel's answer to a save)."""
+    classes: dict[int, str] = {}
+    for item in (body or {}).get("detections") or []:
+        subtitle = str(item.get("subtitle") or "")
+        label = canonical_waste_class(str(item.get("class") or ""))
+        if "Track " not in subtitle or not label:
+            continue
+        try:
+            classes[int(subtitle.split("Track ", 1)[1].split(" ", 1)[0])] = label
+        except ValueError:
+            continue
+    return classes
+
+
+def lock_track_label(state: dict[str, Any], label: str | None) -> None:
+    """After a save the live label is the record's class and stops changing."""
+    official = canonical_waste_class(str(label or ""))
+    if not official:
+        return
+    # Keep a score for the locked label, so the box (shown at 80%+) stays on
+    # screen even if this track was mostly seen under another class.
+    class_best = dict(state.get("class_best") or {})
+    score = max(
+        float(class_best.get(official) or 0),
+        float(state.get("queued_confidence") or 0),
+        float(state.get("best_conf") or 0),
+    )
+    class_best[official] = score
+    state["class_best"] = class_best
+    state["best_conf"] = score
+    state["locked_class"] = official
+    state["class"] = official
+
+
 def _saved_ids_from_body(
     body: dict[str, Any] | None,
     key: str = "detections",
@@ -2252,6 +2319,8 @@ def stream_worker_loop(cfg: StreamConfig, model, model_label: str, stop_event: E
     infer_count = 0
     infer_window_t0 = time.time()
     last_overlay_publish_at = 0.0
+    # Seconds between overlay publishes (one inference cycle); sets the HUD hold.
+    last_cycle_s: float | None = None
     scene_motion = SceneMotion(
         min_area=settings.motion_min_area,
         history=settings.motion_history,
@@ -2311,11 +2380,17 @@ def stream_worker_loop(cfg: StreamConfig, model, model_label: str, stop_event: E
                             f"{sorted(reviewed)}"
                         )
                     recorded_now = []
+                    saved_classes = _saved_classes_from_body(save_job.get("body"))
                     for track_id in sending_ids:
                         state = tracks.get(track_id)
                         detection_id = saved_ids.get(track_id)
                         if detection_id is None or state is None:
                             continue
+                        lock_track_label(
+                            state,
+                            saved_classes.get(track_id)
+                            or (pending_saves.get(track_id) or {}).get("class"),
+                        )
                         state["recorded"] = bool(live_detection["prevent_duplicate"])
                         state["snapshot_saved"] = bool(live_detection["save_snapshots"])
                         state["saved_id"] = detection_id
@@ -2495,7 +2570,7 @@ def stream_worker_loop(cfg: StreamConfig, model, model_label: str, stop_event: E
                     visible,
                     shown_tracks,
                     now,
-                    hold_s,
+                    hud_hold_seconds(last_cycle_s, hold_s),
                 )
                 annotate_detection_stages(hud_boxes_out, tracks)
                 hud_boxes_out = [dict(box) for box in hud_boxes_out]
@@ -2563,7 +2638,10 @@ def stream_worker_loop(cfg: StreamConfig, model, model_label: str, stop_event: E
                     go2rtc_src=cfg.go2rtc_src,
                     hud_conf=hud_conf,
                 )
-                last_overlay_publish_at = time.time()
+                _published = time.time()
+                if last_overlay_publish_at:
+                    last_cycle_s = _published - last_overlay_publish_at
+                last_overlay_publish_at = _published
 
                 events = confirmed_events(
                     tracks,

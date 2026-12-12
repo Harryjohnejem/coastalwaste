@@ -212,8 +212,8 @@ export function buildMonitoringNotes(detections, options = {}) {
       ? `${notVisible} record${notVisible === 1 ? '' : 's'} ${notVisible === 1 ? 'is' : 'are'} marked No Longer Visible because the object left the camera view — that is inferred disappearance, not verified physical cleaning.`
       : '',
     verified
-      ? `${verified} record${verified === 1 ? '' : 's'} ${verified === 1 ? 'has' : 'have'} Cleaning Verified, confirmed on site by the Barangay Sanitary Inspector or an authorized administrator.`
-      : 'No record has Cleaning Verified in this period; physical cleaning has not been confirmed by an inspector.',
+      ? `${verified} record${verified === 1 ? '' : 's'} ${verified === 1 ? 'has' : 'have'} Cleaning Verified, after the implementor reported the waste collected and the BSI verified it on the live camera feed.`
+      : 'No record has Cleaning Verified in this period; no collection report was verified by the BSI.',
   ]
     .filter(Boolean)
     .join(' ');

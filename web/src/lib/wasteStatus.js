@@ -5,7 +5,7 @@
  *   Waste Detected     just saved
  *   Still Present      still seen on camera
  *   No Longer Visible  left the camera view (inferred, NOT cleaning)
- *   Cleaning Verified  checked by the Barangay Sanitary Inspector / an administrator
+ *   Cleaning Verified  the implementor reported Collected and the BSI verified it on the live feed
  */
 export const STATUS = {
   DETECTED: 'Detected',
@@ -60,9 +60,4 @@ export function statusTitleOf(d) {
   if (label === 'Still Present') return 'Still seen on the camera.';
   if (label === 'Waste Detected') return 'Detected on the camera.';
   return label;
-}
-
-export function canVerifyCleaning(d) {
-  const status = String(d?.status || '');
-  return Boolean(d?.id) && status !== STATUS.VERIFIED && status !== STATUS.IGNORED;
 }

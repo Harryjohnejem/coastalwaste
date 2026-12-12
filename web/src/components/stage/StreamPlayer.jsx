@@ -44,6 +44,9 @@ export default function StreamPlayer({
   cameraLabel,
   onConnectClick,
   mediaRef,
+  // MSE only: how far behind live (s) before jumping ahead. Small tiles on
+  // phones / Wi-Fi play smoother with a larger value (fewer jumps).
+  maxLiveLag = 0.25,
 }) {
   const videoRef = useRef(null);
   const imgRef = useRef(null);
@@ -229,7 +232,7 @@ export default function StreamPlayer({
         video.src = playUrl;
         video.onplaying = () => {
           markLive();
-          catchUpLive(video, 0.25);
+          catchUpLive(video, maxLiveLag);
         };
         const still = go2rtcSnapshotUrl(playUrl) || snapshotForCamera('/frame.jpeg');
         video.onerror = () => {
@@ -237,7 +240,7 @@ export default function StreamPlayer({
           video.style.display = 'none';
           startSnapshot(still);
         };
-        catchUpTimer = setInterval(() => catchUpLive(video, 0.25), 400);
+        catchUpTimer = setInterval(() => catchUpLive(video, maxLiveLag), 400);
         video.play().catch(() => {
           if (!aborted) startSnapshot(still);
         });
@@ -305,7 +308,7 @@ export default function StreamPlayer({
       aborted = true;
       resetMedia();
     };
-  }, [url, protocol, rtspBlocked, mediaRef, onLatency, cameraLabel]);
+  }, [url, protocol, rtspBlocked, mediaRef, onLatency, cameraLabel, maxLiveLag]);
 
   const message = rtspBlocked
     ? RTSP_GATEWAY_MESSAGE

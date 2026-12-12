@@ -36,10 +36,54 @@ class TodayReportController extends Controller
         return response()->json($payload);
     }
 
+    /**
+     * Resident Dashboard: the same live numbers as the Main Dashboard (one
+     * shared 2-second build), without admin-only parts such as training jobs
+     * and Detection Reviews.
+     */
+    public function residentOverview(): JsonResponse
+    {
+        \App\Support\WastePresence::sweepStale();
+        $report = Cache::remember('report:today:v1', 2, fn () => $this->build());
+        $kpis = $report['kpis'] ?? [];
+        $streams = Camera::query()->pluck('go2rtc_src', 'camera_code')->all();
+
+        return response()->json([
+            'generated_at' => $report['generated_at'] ?? null,
+            'cameras_online' => $report['cameras_online'] ?? 0,
+            'cameras_total' => $report['cameras_total'] ?? 0,
+            'live_now' => $report['live_now'] ?? ['count' => 0, 'classes' => []],
+            'kpis' => [
+                'detections' => $kpis['detections'] ?? null,
+                'cleaned' => $kpis['cleaned'] ?? null,
+                'verified' => $kpis['verified'] ?? null,
+                'present' => $kpis['present'] ?? null,
+            ],
+            'hourly' => $report['hourly'] ?? [],
+            'classes' => $report['classes'] ?? [],
+            'cameras' => collect($report['cameras'] ?? [])->map(fn (array $c) => [
+                'code' => $c['code'] ?? null,
+                // go2rtc stream name only (no address or password), for the same live player as Live Monitoring.
+                'go2rtc_src' => $streams[$c['code'] ?? ''] ?? null,
+                'name' => $c['name'] ?? null,
+                'count' => $c['count'] ?? 0,
+                'today' => $c['today'] ?? 0,
+                'streaming' => $c['streaming'] ?? false,
+                'detection_on' => $c['detection_on'] ?? null,
+            ])->values()->all(),
+            'attention' => [
+                'long_present' => $report['attention']['long_present'] ?? 0,
+                'long_present_minutes' => $report['attention']['long_present_minutes'] ?? self::LONG_PRESENT_MINUTES,
+            ],
+            'waste_load' => $report['waste_load'] ?? null,
+        ])->header('Cache-Control', 'no-store');
+    }
+
     private function build(): array
     {
         $now = Carbon::now();
-        $todayStart = Carbon::today();
+        // Same day boundaries as the Detections Today list (Asia/Manila, resets at midnight).
+        [$todayStart, $todayEnd] = DetectionController::dayBounds('today');
         $yesterdayStart = $todayStart->copy()->subDay();
         $hoursSoFar = (int) $now->format('G') + 1;
 
@@ -47,10 +91,11 @@ class TodayReportController extends Controller
             ->notMovedToReview()
             ->where('status', '!=', 'Ignored')
             ->where('detected_at', '>=', $yesterdayStart)
+            ->where('detected_at', '<', $todayEnd)
             ->with(['classification:id,waste_type', 'camera:id,camera_code,camera_name'])
             ->get(['id', 'camera_id', 'classification_id', 'confidence', 'status', 'detected_at', 'removed_at']);
 
-        $today = $rows->filter(fn (Detection $d) => $d->detected_at && $d->detected_at->gte($todayStart));
+        $today = $rows->filter(fn (Detection $d) => $d->detected_at && $d->detected_at->gte($todayStart) && $d->detected_at->lt($todayEnd));
         // Yesterday up to the same time of day, so the comparison is fair.
         $sameTimeYesterday = $now->copy()->subDay();
         $yesterday = $rows->filter(fn (Detection $d) => $d->detected_at
@@ -104,7 +149,7 @@ class TodayReportController extends Controller
         $avgToday = $todayCount ? round($today->avg(fn (Detection $d) => $this->percent($d->confidence)), 1) : null;
         $avgYesterday = $yesterdayCount ? round($yesterday->avg(fn (Detection $d) => $this->percent($d->confidence)), 1) : null;
         $pendingReviews = MissedDetectionReport::query()->where('status', MissedDetectionReport::PENDING)->count();
-        $reviewsToday = MissedDetectionReport::query()->where('created_at', '>=', $todayStart)->count();
+        $reviewsToday = MissedDetectionReport::query()->where('created_at', '>=', $todayStart)->where('created_at', '<', $todayEnd)->count();
 
         $hourLabels = [];
         for ($h = 0; $h < $hoursSoFar; $h++) {

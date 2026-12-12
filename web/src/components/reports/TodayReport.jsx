@@ -7,8 +7,8 @@ import AccountMenu from './AccountMenu';
 import { useTodayReportStore } from '../../stores/useTodayReportStore';
 import { usePageSwitchStore } from '../../stores/usePageSwitchStore';
 import ReportFormPanel from './ReportFormPanel';
-import VerifyCleaningModal from './VerifyCleaningModal';
-import { FLASH_CLEANUP_KEY } from '../../stores/useFocusStore';
+import BsiVerifyModal from './BsiVerifyModal';
+import { DETECTIONS_DATE_KEY, FLASH_CLEANUP_KEY } from '../../stores/useFocusStore';
 
 // Real time: follows the live streams and new detections every few seconds.
 const REFRESH_MS = 3000;
@@ -27,17 +27,17 @@ const EMPTY_REPORT = {
   attention: {},
 };
 
-function fmt(n) {
+export function fmt(n) {
   return Number(n || 0).toLocaleString('en-US');
 }
 
-function timeLabel(iso) {
+export function timeLabel(iso) {
   if (!iso) return '';
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
 
-function dateLabel(iso) {
+export function dateLabel(iso) {
   const d = iso ? new Date(iso) : new Date();
   return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 }
@@ -52,7 +52,7 @@ function initials(name) {
 }
 
 /** Small bar sparkline: the last 12 hours, the latest bar in the card color. */
-function Spark({ values = [], tone }) {
+export function Spark({ values = [], tone }) {
   const recent = values.slice(-12);
   const max = Math.max(1, ...recent);
   return (
@@ -81,12 +81,28 @@ function Delta({ value, suffix = '%', invert = false, empty = 'no data yesterday
   );
 }
 
-function KpiCard({ tone, label, value, unit, delta, deltaSuffix, invert, note, spark, chip }) {
+export function KpiCard({ tone, label, value, unit, delta, deltaSuffix, invert, note, spark, chip, onOpen, openLabel }) {
+  const link = typeof onOpen === 'function';
   return (
-    <section className="tr-card tr-kpi">
+    <section
+      className={`tr-card tr-kpi${link ? ' is-link' : ''}`}
+      {...(link ? {
+        role: 'button',
+        tabIndex: 0,
+        title: openLabel,
+        onClick: onOpen,
+        onKeyDown: (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onOpen();
+          }
+        },
+      } : {})}
+    >
       <div className="tr-kpi-label">
         <span className={`tr-dot tone-${tone}`} />
         {label}
+        {link ? <span className="tr-kpi-open">View list →</span> : null}
       </div>
       <div className="tr-kpi-row">
         <div className="tr-kpi-value">
@@ -104,7 +120,7 @@ function KpiCard({ tone, label, value, unit, delta, deltaSuffix, invert, note, s
   );
 }
 
-function MeterRow({ label, value, max, tone }) {
+export function MeterRow({ label, value, max, tone }) {
   return (
     <div className="tr-meter">
       <div className="tr-meter-top">
@@ -124,8 +140,45 @@ function MeterRow({ label, value, max, tone }) {
  */
 const LEVEL_TEXT = { normal: 'Normal', warning: 'Building up', full: 'Full' };
 
+/** Newest cleaning incident of a camera: pending, Collected (awaiting BSI), or Cleaning Verified by the BSI. */
+function CleaningLine({ cleaning }) {
+  if (!cleaning) return null;
+  if (cleaning.status === 'Open') {
+    return <span className="tr-cleaning-line is-open">Cleanup pending · task #{cleaning.id} waits for the implementor</span>;
+  }
+  if (cleaning.status === 'Collected') {
+    return (
+      <span className="tr-cleaning-line is-collected">
+        Collected · task #{cleaning.id} awaiting BSI check on the live feed
+        {cleaning.photo_url ? (
+          <>
+            {' · '}
+            <a href={cleaning.photo_url} target="_blank" rel="noreferrer">photo</a>
+          </>
+        ) : null}
+      </span>
+    );
+  }
+  if (cleaning.status !== 'Cleaning Verified') return null;
+  const at = cleaning.verified_at ? new Date(cleaning.verified_at) : null;
+  const when = at && !Number.isNaN(at.getTime())
+    ? at.toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    : '';
+  return (
+    <span className="tr-cleaning-line is-verified">
+      Cleaning Verified{when ? ` ${when}` : ''}{cleaning.verified_by ? ` · ${cleaning.verified_by}` : ''} · task #{cleaning.id}
+      {cleaning.photo_url ? (
+        <>
+          {' · '}
+          <a href={cleaning.photo_url} target="_blank" rel="noreferrer">photo</a>
+        </>
+      ) : null}
+    </span>
+  );
+}
+
 /** Cleanup threshold: waste still on the beach per camera vs the limit in Settings. */
-function CleanupCard({ load }) {
+export function CleanupCard({ load }) {
   if (!load) return null;
   const cams = load.cameras || [];
   return (
@@ -150,6 +203,7 @@ function CleanupCard({ load }) {
             <span style={{ width: `${Math.min(100, c.percent)}%` }} />
             <i style={{ left: `${load.warn_percent}%` }} />
           </span>
+          <CleaningLine cleaning={c.cleaning} />
         </div>
       ))}
       {load.level === 'full' ? (
@@ -195,7 +249,7 @@ export default function TodayReport() {
   const cached = useTodayReportStore((s) => s.report);
   const setReport = useTodayReportStore((s) => s.setReport);
   const [error, setError] = useState('');
-  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [bsiOpen, setBsiOpen] = useState(false);
   const busy = useRef(false);
 
   const load = useCallback(async () => {
@@ -227,6 +281,8 @@ export default function TodayReport() {
   const attentionMax = Math.max(1, attention.long_present || 0, attention.pending_reviews || 0);
   const live = report.live_model || {};
   const detections = k.detections?.value || 0;
+  // Implementor reports waiting for the BSI live-feed check.
+  const awaitingBsi = (report.waste_load?.cameras || []).filter((c) => c.cleaning?.status === 'Collected').length;
 
   return (
     <div className="today-report">
@@ -277,11 +333,11 @@ export default function TodayReport() {
           <div className="tr-actions">
             <button
               type="button"
-              className="tr-btn is-verify"
-              onClick={() => setVerifyOpen(true)}
-              title="Confirm on site that waste which left the camera view was physically collected"
+              className={`tr-btn${awaitingBsi ? ' is-bsi' : ''}`}
+              onClick={() => setBsiOpen(true)}
+              title="Check the live camera feed and verify the implementor's collection report"
             >
-              Verify cleaning
+              Verify cleaning{awaitingBsi ? <b>{awaitingBsi}</b> : null}
             </button>
             <button type="button" className="tr-btn is-dark" onClick={() => setModule('live')}>
               Switch to Live Monitoring Dashboard
@@ -296,8 +352,19 @@ export default function TodayReport() {
             tone="blue"
             label="DETECTIONS TODAY"
             value={fmt(detections)}
+            openLabel="Open Waste Detections with only today's records (Philippine time)"
+            onOpen={() => {
+              try {
+                sessionStorage.setItem(DETECTIONS_DATE_KEY, 'Today');
+              } catch {
+                /* ignore */
+              }
+              setModule('detections');
+            }}
             delta={k.detections?.delta_percent}
-            note="vs same time yesterday"
+            note={Number(report.attention?.reviews_today) > 0
+              ? `vs same time yesterday · ${fmt(report.attention.reviews_today)} under 80% sent to Detection Reviews (not counted)`
+              : 'vs same time yesterday · 80%+ records only'}
             spark={k.detections?.spark}
           />
           <KpiCard
@@ -387,7 +454,13 @@ export default function TodayReport() {
           </aside>
         </div>
       </div>
-      <VerifyCleaningModal open={verifyOpen} onClose={() => setVerifyOpen(false)} onVerified={load} />
+      <BsiVerifyModal
+        open={bsiOpen}
+        onClose={() => setBsiOpen(false)}
+        cameras={cameras}
+        load={report.waste_load}
+        onChanged={load}
+      />
     </div>
   );
 }

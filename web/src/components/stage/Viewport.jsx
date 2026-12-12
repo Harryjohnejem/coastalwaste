@@ -5,6 +5,38 @@ import { useCameraStore } from '../../stores/useCameraStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import { useStreamOverlay, useYoloOverlay } from '../../hooks/useYoloOverlay';
 import { camerasInGrid } from '../../lib/gridCameras';
+import { useWasteLoadStore } from '../../stores/useWasteLoadStore';
+
+/**
+ * Cleaning status of the camera's newest cleaning incident (from /waste-load):
+ * "CLEANUP PENDING" while open, "CLEANING VERIFIED hh:mm" for 12 h after the
+ * BSI verified it on the live feed. "AWAITING BSI CHECK" after the
+ * implementor reported the waste as Collected.
+ */
+function cleaningChipOf(cleaning) {
+  if (!cleaning) return null;
+  if (cleaning.status === 'Open') {
+    return { tone: 'open', text: 'CLEANUP PENDING', title: `Cleaning task #${cleaning.id} waits for the implementor to collect the waste.` };
+  }
+  if (cleaning.status === 'Collected') {
+    return {
+      tone: 'collected',
+      text: 'AWAITING BSI CHECK',
+      title: `Task #${cleaning.id} reported Collected. Check this live feed, then verify it on the Main Dashboard.`,
+    };
+  }
+  if (cleaning.status === 'Cleaning Verified' && cleaning.verified_at) {
+    const at = new Date(cleaning.verified_at);
+    if (Number.isNaN(at.getTime()) || Date.now() - at.getTime() > 12 * 3600 * 1000) return null;
+    const time = at.toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' });
+    return {
+      tone: 'verified',
+      text: `CLEANING VERIFIED ${time}`,
+      title: `Task #${cleaning.id} · verified on the live feed by ${cleaning.verified_by || 'the BSI'}`,
+    };
+  }
+  return null;
+}
 
 /** go2rtc stream name from a credential-free MSE/WebRTC URL (?src=cam02). */
 function go2rtcSrcFromStreamUrl(url) {
@@ -41,7 +73,7 @@ function go2rtcSrcFor(camera) {
 }
 
 /** Browser-playable MSE URL for the main <video> (via Vite /go2rtc proxy). */
-function streamMseUrl(camera) {
+export function streamMseUrl(camera) {
   const src = go2rtcSrcFor(camera);
   if (!src) return null;
   return `/go2rtc/api/stream.mp4?src=${encodeURIComponent(src)}`;
@@ -61,7 +93,7 @@ function overlayBoxVisible(box, hudFloor) {
   return score >= Math.max(0.8, hudFloor);
 }
 
-function freshOverlayBoxes(boxes, meta, cameraId, minConf = 0.8) {
+export function freshOverlayBoxes(boxes, meta, cameraId, minConf = 0.8) {
   const id = String(cameraId || '').toUpperCase();
   const floor = Math.max(0.8, Number(minConf) || 0.8);
   const panelBoxes = (boxes || []).filter((box) => {
@@ -75,7 +107,8 @@ function freshOverlayBoxes(boxes, meta, cameraId, minConf = 0.8) {
     (meta?.overlayPublishedAt != null
       ? Math.max(0, Math.round((Date.now() / 1000 - meta.overlayPublishedAt) * 1000))
       : null);
-  const staleMs = Math.max(25000, (detectPublishMs || 0) * 4 + 4000);
+  // Boxes the detector has not refreshed for a few cycles are no longer on camera.
+  const staleMs = Math.max(8000, (detectPublishMs || 0) * 3 + 4000);
   if (overlayAgeMs != null && overlayAgeMs > staleMs) return [];
   return panelBoxes;
 }
@@ -99,6 +132,8 @@ function CameraTile({ camera, active, onSelect, onOpen, detectionOn, showBoxes, 
     meta?.hudConf ?? 0.8,
   );
   const area = camera.location || camera.sector || '';
+  const cleaning = useWasteLoadStore((s) => (s.load?.cameras || []).find((c) => c.code === camera.id)?.cleaning || null);
+  const cleaningChip = cleaningChipOf(cleaning);
 
   useEffect(() => {
     if (!camera.id || !detectionOn || !detectionAllowed) {
@@ -159,6 +194,9 @@ function CameraTile({ camera, active, onSelect, onOpen, detectionOn, showBoxes, 
           ) : null}
           {detectionOn && detectionAllowed && meta?.motionActive ? (
             <span>MOTION</span>
+          ) : null}
+          {cleaningChip ? (
+            <span className={`grid-tile-cleaning is-${cleaningChip.tone}`} title={cleaningChip.title}>{cleaningChip.text}</span>
           ) : null}
         </div>
       </div>

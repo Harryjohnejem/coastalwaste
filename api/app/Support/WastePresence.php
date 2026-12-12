@@ -172,10 +172,21 @@ class WastePresence
                 $query->orderByDesc('observed_at');
             }, 'logs', 'classification'])
             ->where('camera_id', $camera->id)
-            ->whereNotIn('status', [Detection::IGNORED, Detection::NOT_VISIBLE, Detection::VERIFIED])
             ->where(function ($query) use ($since) {
-                $query->where('last_seen_at', '>=', $since)
-                    ->orWhere('detected_at', '>=', $since);
+                $query->where(function ($open) use ($since) {
+                    $open->whereNotIn('status', [Detection::IGNORED, Detection::NOT_VISIBLE, Detection::VERIFIED])
+                        ->where(function ($recent) use ($since) {
+                            $recent->where('last_seen_at', '>=', $since)
+                                ->orWhere('detected_at', '>=', $since);
+                        });
+                })
+                    // Cleaning Verified but still on camera (seen moments ago): the
+                    // same object with a new ByteTrack id, not new waste. Once it
+                    // has been out of view longer, waste in that spot is new.
+                    ->orWhere(function ($verified) {
+                        $verified->where('status', Detection::VERIFIED)
+                            ->where('last_seen_at', '>=', now()->subSeconds(self::VERIFIED_STILL_SEEN_SECONDS));
+                    });
             })
             ->orderByDesc('last_seen_at')
             ->limit(40)
@@ -347,8 +358,11 @@ class WastePresence
         }
 
         $detection->last_seen_at = now();
-        if ($detection->status !== 'Ignored') {
-            $detection->status = 'Present';
+        // Live visibility never rewrites a person's decision: Ignored stays
+        // Ignored and "Cleaning Verified" (BSI on the live feed) stays verified, even
+        // while the camera still sees the object or ByteTrack sends it again.
+        if (! in_array($detection->status, [Detection::IGNORED, Detection::VERIFIED], true)) {
+            $detection->status = Detection::PRESENT;
             $detection->removed_at = null;
             $detection->removal_reason = null;
         }
@@ -444,6 +458,14 @@ class WastePresence
                     'removed_at' => null,
                     'removal_reason' => null,
                 ]);
+            // Cleaning Verified but still on camera: only remember when it was
+            // seen (status stays verified), so the same object is not counted
+            // again when ByteTrack or the detector gives it a new track.
+            Detection::query()
+                ->where('camera_id', $camera->id)
+                ->whereIn('id', $ids)
+                ->where('status', Detection::VERIFIED)
+                ->update(['last_seen_at' => now()]);
         }
 
         return Detection::query()
@@ -476,6 +498,12 @@ class WastePresence
      * Runs at most every few seconds; returns how many rows changed.
      */
     public const STALE_SECONDS = 40;
+
+    /**
+     * A verified record seen this recently is still the same object on camera
+     * (same window as open records, so a detector restart does not re-count it).
+     */
+    public const VERIFIED_STILL_SEEN_SECONDS = 480;
 
     public static function sweepStale(bool $force = false): int
     {

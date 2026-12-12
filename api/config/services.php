@@ -56,6 +56,14 @@ return [
         'absence_grace_seconds' => (int) env('DETECTOR_ABSENCE_GRACE_SECONDS', 20),
     ],
 
+    'alert_mail' => [
+        // Waste accumulation alerts are e-mailed to these addresses (comma-separated).
+        'enabled' => filter_var(env('ALERT_MAIL_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'recipients' => env('ALERT_MAIL_RECIPIENTS', 'coastalwasterm@gmail.com,soueitempest11@gmail.com'),
+        // BSI / Admin only: an implementor sent a Collected report.
+        'report_recipients' => env('REPORT_MAIL_RECIPIENTS', 'coastalwasterm@gmail.com'),
+    ],
+
     'roboflow' => [
         'key' => env('ROBOFLOW_API_KEY'),
         'workspace' => env('ROBOFLOW_WORKSPACE'),

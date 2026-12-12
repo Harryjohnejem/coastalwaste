@@ -178,6 +178,13 @@ export default function Login() {
     setLoading(true);
     try {
       const data = await loginApi(email, password);
+      const role = String(data.user?.role || '').trim().toLowerCase();
+      if (role === 'resident' || role === 'implementor') {
+        // Field accounts skip the admin welcome window and go to their own dashboard.
+        setAuth(data.token, data.user, remember);
+        navigate('/resident', { replace: true });
+        return;
+      }
       welcomePending.current = true;
       writeWelcomePending(true);
       setAuth(data.token, data.user, remember);

@@ -75,7 +75,7 @@ class SettingsController extends Controller
                 ),
                 'min_confirmation_frames' => (int) ($recording['min_confirmation_frames'] ?? 3),
                 'track_lost_timeout' => (float) ($recording['track_lost_timeout'] ?? 3),
-                'prevent_duplicate' => (bool) ($recording['prevent_duplicate'] ?? true),
+                'prevent_duplicate' => true,
                 'save_snapshots' => (bool) ($station['saveSnapshots'] ?? true),
             ],
         ]);

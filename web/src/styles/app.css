@@ -538,6 +538,10 @@ body{
   font-size:9px;letter-spacing:.6px;text-transform:uppercase;color:var(--mist);
   pointer-events:none;
 }
+.grid-tile-cleaning{padding:2px 6px;border-radius:5px;font-weight:700;letter-spacing:.4px;backdrop-filter:blur(4px)}
+.grid-tile-cleaning.is-open{color:#fecaca;background:rgba(239,68,68,.55)}
+.grid-tile-cleaning.is-verified{color:#ccfbf1;background:rgba(20,184,166,.55)}
+.grid-tile-cleaning.is-collected{color:#fef3c7;background:rgba(217,119,6,.6)}
 .grid-tile-label small{font-weight:500;opacity:.7}
 .grid-tile.offline{opacity:.72}
 .grid-tile-label{
@@ -1274,6 +1278,22 @@ body{
 }
 .approved-class-modal > p{margin:0;font-size:12.5px;color:var(--mist)}
 .approved-class-limit{width:min(320px,100%)}
+/* Dropdown + totals on one row; the totals sit over the Required and Status columns. */
+.approved-class-top{display:grid;grid-template-columns:minmax(220px,36%) minmax(0,1fr);gap:16px;align-items:end}
+.approved-class-top .approved-class-limit{width:min(320px,100%)}
+.approved-class-metric{display:flex;flex-direction:column;gap:2px;padding:0 10px 0 9px;min-width:0}
+.approved-class-metric span{color:var(--mist);font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.approved-class-metric b{color:var(--foam);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.approved-class-metric b.is-ready{color:var(--lagoon)}
+.approved-class-metric b.is-waiting{color:var(--buoy)}
+.approved-class-metric small{color:var(--mist);font-size:11px;white-space:nowrap}
+.approved-class-table{table-layout:fixed}
+.approved-class-table .ac-col-class{width:26%}
+.approved-class-table .ac-col-approved{width:26%}
+.approved-class-table .ac-col-required{width:28%}
+.approved-class-table .ac-col-status{width:20%}
+.approved-class-table th,.approved-class-table td{overflow:hidden;text-overflow:ellipsis}
+.approved-class-table-wrap{scrollbar-gutter:stable}
 .approved-class-limit .filter-field{margin:0}
 .approved-class-limit.is-saving{opacity:.65;pointer-events:none}
 .approved-class-table-wrap{
@@ -2610,6 +2630,9 @@ body{
 .det-status.is-gone{background:rgba(148,163,184,.16);color:var(--mist)}
 .det-status.is-verified{background:rgba(45,212,191,.16);color:var(--lagoon)}
 .det-status-by{display:block;margin-top:3px;font-size:10.5px;color:var(--mist)}
+.det-status-photo{display:inline-flex;align-items:center;gap:6px;margin-top:5px;font-size:10.5px;color:var(--lagoon);text-decoration:none}
+.det-status-photo:hover{text-decoration:underline}
+.det-status-photo img{width:28px;height:28px;border-radius:6px;object-fit:cover;border:1px solid rgba(148,163,184,.3)}
 .det-row-actions .deck-btn.is-verify{border-color:rgba(45,212,191,.5);color:var(--lagoon)}
 
 /* Monitoring report panel on the Main Dashboard */
@@ -2703,3 +2726,73 @@ body{
 .rf-panel .rf-info th{color:var(--tr-ink);font-weight:600}
 /* Column headings (Waste category, Classifications, Date, Count, …) read clearly too. */
 .rf-panel .rf-table thead th{color:var(--tr-ink);font-weight:700}
+
+/* Cleanup threshold card: newest cleaning incident per camera */
+.tr-cleaning-line{display:block;margin-top:5px;font-size:11px;line-height:1.4}
+.tr-cleaning-line.is-open{color:#f87171}
+.tr-cleaning-line.is-verified{color:#2dd4bf}
+.tr-cleaning-line.is-collected{color:#fbbf24}
+.tr-cleaning-line a{color:inherit;text-decoration:underline}
+
+/* Waste Detections opened from the Main Dashboard "Detections Today" card */
+.det-today-banner{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:0 0 12px;padding:10px 14px;border-radius:var(--radius-md,10px);border:1px solid rgba(96,165,250,.35);background:rgba(96,165,250,.08);font-size:12px;color:var(--mist)}
+.det-today-banner b{color:var(--foam,#e2e8f0);font-size:13px}
+/* Clickable KPI card (Main Dashboard) */
+.tr-kpi.is-link{cursor:pointer;transition:border-color .15s,transform .15s}
+.tr-kpi.is-link:hover,.tr-kpi.is-link:focus-visible{border-color:var(--tr-blue);outline:none;transform:translateY(-1px)}
+.tr-kpi-open{margin-left:auto;font-size:10.5px;font-weight:600;color:var(--tr-blue);white-space:nowrap}
+
+/* Detection Log: record already Cleaning Verified by a resident, object still on camera */
+.det.is-cleaning-verified{border-color:rgba(45,212,191,.55);box-shadow:inset 3px 0 0 #2dd4bf}
+.det.is-cleaning-verified .det-sub{color:var(--mist)}
+
+/* Model metrics (Approved by class) */
+.mm{border:1px solid var(--reefline);border-radius:var(--radius-sm);background:var(--shelf);padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.mm-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.mm-head h4{margin:0;font-size:13px;color:var(--foam)}
+.mm-head span{font-size:11px;color:var(--mist)}
+.mm-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:12px;align-items:center}
+.mm-label{display:flex;flex-direction:column;gap:3px;min-width:0}
+.mm-label b{font-size:12.5px;color:var(--foam)}
+.mm-label span{font-size:11px;color:var(--mist);line-height:1.35}
+.mm-btn{align-self:flex-start;margin-top:4px;font:inherit;font-size:11.5px;font-weight:600;padding:5px 10px;border-radius:8px;border:1px solid var(--reefline);background:var(--deepwater);color:var(--foam);cursor:pointer}
+.mm-btn:hover:not(:disabled){border-color:var(--lagoon)}
+.mm-btn:disabled{opacity:.6;cursor:default}
+.mm-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.mm-tile{position:relative;display:flex;flex-direction:column;gap:2px;padding:8px 10px 10px;border:1px solid var(--reefline);border-radius:8px;background:var(--deepwater);overflow:hidden}
+.mm-tile span{font-size:10.5px;color:var(--mist);font-weight:600}
+.mm-tile b{font-size:15px;color:var(--foam);font-variant-numeric:tabular-nums}
+.mm-tile i{position:absolute;left:0;bottom:0;height:3px;background:var(--lagoon)}
+.mm-note,.mm-warn{margin:0;font-size:11.5px;line-height:1.45;color:var(--mist)}
+.mm-warn{color:var(--buoy)}
+@media (max-width:720px){.mm-row{grid-template-columns:1fr}}
+
+/* Latest Roboflow model, beside the samples-per-class dropdown */
+.mm-latest{display:flex;flex-direction:column;gap:6px;min-width:0}
+.mm-latest .mm-label{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
+.mm-latest .mm-tile{padding:6px 9px 8px}
+.mm-latest .mm-tile b{font-size:14px}
+.mm-progress{height:4px;border-radius:999px;background:var(--reefline);overflow:hidden;margin-top:4px}
+.mm-progress i{display:block;height:100%;background:var(--lagoon);transition:width .4s ease}
+.mm-tiles.is-live .mm-tile b{color:var(--lagoon)}
+.mm-tile i{transition:width .4s ease}
+@media (max-width:720px){.approved-class-top{grid-template-columns:1fr}}
+/* Approved by class: the dropdown lines up with the Roboflow tiles (same top
+   label line, same box height and bottom edge). */
+.approved-class-top{align-items:stretch}
+.approved-class-top .approved-class-limit{display:flex}
+.approved-class-limit .filter-field{display:flex;flex-direction:column;width:100%}
+.approved-class-limit .filter-field label{margin:0;font-size:12.5px;line-height:1.3;letter-spacing:.02em}
+.approved-class-limit .filter-select-btn{margin-top:auto;height:48px;box-sizing:border-box}
+.mm-latest{justify-content:space-between;gap:8px}
+.mm-latest .mm-label b{line-height:1.3}
+.mm-latest .mm-tile{height:48px;box-sizing:border-box;justify-content:center}
+/* Two shared rows (subgrid): the dropdown label sits centred beside the
+   "Latest Roboflow model" heading block; the dropdown lines up with the tiles. */
+.approved-class-top{grid-template-rows:auto auto;row-gap:8px}
+.approved-class-top .approved-class-limit,
+.approved-class-limit .filter-field,
+.approved-class-top .mm-latest{grid-row:1 / span 2;display:grid;grid-template-rows:subgrid;row-gap:8px}
+.approved-class-limit .filter-field label{align-self:center}
+.approved-class-limit .filter-select-btn{margin-top:0;align-self:end}
+.mm-latest .mm-label{align-self:center}

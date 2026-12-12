@@ -359,16 +359,6 @@ export default function SettingsModal() {
               </div>
               <div className="switch-row">
                 <div>
-                  <div className="sw-label">Prevent duplicate recordings</div>
-                  <div className="sw-sub">Keep one Waste Detections row for each tracked object</div>
-                </div>
-                <Switch
-                  checked={form.recording?.prevent_duplicate !== false}
-                  onChange={(v) => patch('recording', 'prevent_duplicate', v)}
-                />
-              </div>
-              <div className="switch-row">
-                <div>
                   <div className="sw-label">Save detection snapshots</div>
                   <div className="sw-sub">Store an image with each saved detection</div>
                 </div>

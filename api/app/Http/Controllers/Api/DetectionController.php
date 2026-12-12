@@ -21,6 +21,7 @@ use App\Support\WasteClassMap;
 use App\Support\WasteLoad;
 use App\Support\WastePresence;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -32,12 +33,15 @@ class DetectionController extends Controller
     /** Waste Detections saves a live detection only at this confidence or higher. */
     public const WASTE_DETECTION_MIN_CONFIDENCE = 80.0;
 
+    /** Live overlay boxes older than this are dropped (the object is not on camera now). */
+    private const LIVE_BOX_STALE_SECONDS = 10;
+
     public function index(Request $request): JsonResponse
     {
         WastePresence::sweepStale();
         $limit = min(max((int) $request->query('limit', 50), 1), 1000);
         $perClass = $request->boolean('per_class');
-        $filtered = $request->filled('status') || $request->filled('camera_id');
+        $filtered = $request->filled('status') || $request->filled('camera_id') || $request->filled('date');
         $cacheKey = $filtered ? null : DashboardCache::detectionsKey($limit, $perClass);
         if ($cacheKey) {
             $cached = Cache::get($cacheKey);
@@ -50,7 +54,7 @@ class DetectionController extends Controller
         $detections = $ids === []
             ? []
             : Detection::query()
-                ->with(['camera:id,camera_code', 'classification:id,waste_type,category_id', 'classification.category:id,category_name', 'latestImage', 'latestLog'])
+                ->with(['camera:id,camera_code', 'classification:id,waste_type,category_id', 'classification.category:id,category_name', 'latestImage', 'latestLog', 'verifier:id,name', 'cleaningTask:id,photo_path,resident_note'])
                 ->whereIn('id', $ids)
                 ->orderByDesc('detected_at')
                 ->orderByDesc('id')
@@ -64,6 +68,23 @@ class DetectionController extends Controller
         }
 
         return response()->json($detections);
+    }
+
+    /**
+     * Start (inclusive) and end (exclusive) of one calendar day in the system
+     * time zone (Asia/Manila). "today" (default) follows the clock, so the
+     * day changes by itself at midnight; "YYYY-MM-DD" picks a past day.
+     *
+     * @return array{0: Carbon, 1: Carbon}
+     */
+    public static function dayBounds(string $date = 'today'): array
+    {
+        $zone = config('app.timezone', 'Asia/Manila');
+        $start = preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)
+            ? Carbon::createFromFormat('Y-m-d', $date, $zone)->startOfDay()
+            : Carbon::now($zone)->startOfDay();
+
+        return [$start, $start->copy()->addDay()];
     }
 
     /**
@@ -83,6 +104,10 @@ class DetectionController extends Controller
                 $code = (string) $request->query('camera_id');
                 $cameraId = Camera::query()->where('camera_code', $code)->value('id');
                 $inner->where('camera_id', $cameraId ?: 0);
+            })
+            ->when($request->filled('date'), function ($inner) use ($request) {
+                [$start, $end] = self::dayBounds((string) $request->query('date'));
+                $inner->where('detected_at', '>=', $start)->where('detected_at', '<', $end);
             });
 
         if (! $perClass) {
@@ -146,7 +171,7 @@ class DetectionController extends Controller
         DashboardCache::flush();
 
         return response()->json(
-            $detection->fresh(['camera', 'classification.category', 'latestImage', 'latestLog'])
+            $detection->fresh(['camera', 'classification.category', 'latestImage', 'latestLog', 'verifier:id,name', 'cleaningTask:id,photo_path,resident_note'])
                 ->toApiArray(),
             201,
         );
@@ -162,6 +187,12 @@ class DetectionController extends Controller
             'model' => null,
             'updated_at' => null,
         ]);
+        // Boxes the detector has not refreshed lately are not "on camera now".
+        $updated = isset($payload['updated_at']) ? Carbon::parse($payload['updated_at']) : null;
+        if ($updated && $updated->lt(now()->subSeconds(self::LIVE_BOX_STALE_SECONDS))) {
+            $payload['boxes'] = [];
+            $payload['stale'] = true;
+        }
 
         return response()->json($payload)->header('Cache-Control', 'no-store');
     }
@@ -327,7 +358,8 @@ class DetectionController extends Controller
                 $created = false;
                 if ($existing) {
                     $updates = ['last_seen_at' => now()];
-                    if ($confidence > (float) $existing->confidence) {
+                    // A Cleaning Verified record keeps its saved score and status.
+                    if ($existing->status !== Detection::VERIFIED && $confidence > (float) $existing->confidence) {
                         $updates['confidence'] = $confidence;
                     }
                     $existing->update($updates);
@@ -399,6 +431,10 @@ class DetectionController extends Controller
             $created[] = [
                 'id' => $detection->id,
                 'subtitle' => $trackId !== null ? 'Track '.$trackId : ($row['subtitle'] ?? null),
+                // The record's own class: the detector locks the live label to it,
+                // so the box on screen always matches the saved record.
+                'class' => \App\Support\DatasetClasses::match((string) $detection->classification?->waste_type)
+                    ?: $detection->classification?->waste_type,
             ];
             if ($wasCreated) {
                 $createdNew = true;
@@ -790,48 +826,6 @@ class DetectionController extends Controller
         ]);
     }
 
-    /**
-     * Mark records as physically cleaned. Only the Barangay Sanitary Inspector
-     * or an administrator; who and when are stored. Never automatic.
-     */
-    public function verifyCleaning(Request $request): JsonResponse
-    {
-        $user = $request->user();
-        if (! $this->canVerifyCleaning($user)) {
-            return response()->json(['message' => 'Only the Barangay Sanitary Inspector or an administrator can verify cleaning.'], 403);
-        }
-        $data = $request->validate([
-            'ids' => ['required', 'array', 'min:1', 'max:1000'],
-            'ids.*' => ['integer'],
-        ]);
-        $now = now();
-        $rows = Detection::query()->whereIn('id', $data['ids'])
-            ->whereNotIn('status', [Detection::IGNORED, Detection::VERIFIED])
-            ->get();
-        foreach ($rows as $detection) {
-            $detection->status = Detection::VERIFIED;
-            $detection->cleaning_verified_by = $user->id;
-            $detection->cleaning_verified_at = $now;
-            $detection->removed_at = $detection->removed_at ?? $now;
-            $detection->save();
-        }
-        DashboardCache::flush();
-        $this->rememberDetectionsList();
-
-        return response()->json([
-            'verified' => $rows->pluck('id')->values(),
-            'verified_by' => $user->name,
-            'verified_at' => $now->format('Y-m-d H:i:s'),
-        ]);
-    }
-
-    private function canVerifyCleaning(?User $user): bool
-    {
-        $role = strtolower(trim((string) $user?->role));
-
-        return $user !== null && in_array($role, ['admin', 'administrator', 'inspector', 'sanitary inspector', 'barangay sanitary inspector'], true);
-    }
-
     private function isAdmin(?User $user): bool
     {
         return $user !== null && strcasecmp((string) $user->role, 'Admin') === 0;
@@ -932,7 +926,7 @@ class DetectionController extends Controller
     private function rememberDetectionsList(): void
     {
         $rows = Detection::query()
-            ->with(['camera:id,camera_code', 'classification:id,waste_type,category_id', 'classification.category:id,category_name', 'latestImage', 'latestLog'])
+            ->with(['camera:id,camera_code', 'classification:id,waste_type,category_id', 'classification.category:id,category_name', 'latestImage', 'latestLog', 'verifier:id,name', 'cleaningTask:id,photo_path,resident_note'])
             ->where('status', '!=', 'Ignored')
             ->notMovedToReview()
             ->orderByDesc('detected_at')

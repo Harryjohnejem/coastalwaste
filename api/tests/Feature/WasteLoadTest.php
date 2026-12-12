@@ -153,4 +153,68 @@ class WasteLoadTest extends TestCase
         $this->poll($admin)->assertJsonPath('level', 'normal')->assertJsonPath('enabled', false);
         $this->assertSame(0, Notification::query()->count());
     }
+
+    public function test_verifying_while_waste_is_still_at_the_limit_alerts_again(): void
+    {
+        $admin = User::factory()->create(['role' => 'Admin']);
+
+        $this->addWaste(6);
+        $this->poll($admin)->assertJsonPath('level', 'full');
+        $task = \App\Models\CleaningTask::query()->where('camera_code', 'CAM-01')->sole();
+        $task->forceFill(['status' => \App\Models\CleaningTask::COLLECTED, 'submitted_at' => now()->subMinute()])->save();
+
+        // Waste the camera still sees after the implementor's report.
+        $this->travel(5)->seconds();
+        $this->addWaste(6);
+
+        $this->actingAs($admin)->postJson("/api/cleaning-tasks/{$task->id}/verify")->assertOk();
+        $this->assertSame('normal', SystemSetting::query()->find('waste_load_levels')->value['CAM-01']);
+
+        // Next check: still at the limit, so a new task opens for the implementor.
+        $this->poll($admin)->assertJsonPath('level', 'full');
+        $this->assertSame(2, \App\Models\CleaningTask::query()->where('camera_code', 'CAM-01')->count());
+        $this->assertSame(1, \App\Models\CleaningTask::query()->where('status', \App\Models\CleaningTask::OPEN)->count());
+    }
+
+    /** Any limit set in Settings works, not only the default. */
+    public static function limits(): array
+    {
+        return ['1' => [1], '3' => [3], '7' => [7], '10' => [10], '13' => [13], '20' => [20], '37' => [37]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('limits')]
+    public function test_changing_the_limit_alerts_again_at_the_new_limit(int $limit): void
+    {
+        $admin = User::factory()->create(['role' => 'Admin']);
+        $resident = User::factory()->create(['role' => 'Resident']);
+
+        // Full at the old limit of 5; the resident closed the pop-up.
+        $this->addWaste(5);
+        $this->poll($admin)->assertJsonPath('level', 'full');
+        $task = \App\Models\CleaningTask::query()->sole();
+        $task->acknowledgedBy()->attach($resident->id, ['acknowledged_at' => now()]);
+
+        $this->travel(5)->seconds();
+        SystemSetting::saveDefault(['detection' => ['enabled' => true], 'alerts' => ['densityAlerts' => true, 'cleanupLimit' => $limit, 'densityThreshold' => 60]]);
+
+        if ($limit > 5) {
+            // One below the new limit: not full, no new pop-up.
+            $this->addWaste($limit - 6);
+            $level = $this->poll($admin)->json('level');
+            $this->assertNotSame('full', $level);
+            $this->assertNull($task->fresh()->realerted_at);
+            $this->addWaste(1);
+        }
+        $this->poll($admin)->assertJsonPath('level', 'full')->assertJsonPath('limit', $limit);
+
+        // The same open task alerts the resident again, once, with the new limit.
+        $task = \App\Models\CleaningTask::query()->sole();
+        $this->assertNotNull($task->realerted_at);
+        $this->assertSame($limit, (int) $task->cleanup_limit);
+        $this->assertSame(0, $task->acknowledgedBy()->count());
+        $again = $task->realerted_at;
+        $this->travel(5)->seconds();
+        $this->poll($admin);
+        $this->assertEquals($again, $task->fresh()->realerted_at);
+    }
 }

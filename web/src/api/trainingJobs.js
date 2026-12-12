@@ -59,3 +59,14 @@ export async function rollbackTrainingJob(id) {
   const { data } = await client.post(`/training-jobs/${id}/rollback`, {}, { timeout: 300000 });
   return data;
 }
+
+/** Current model (Roboflow) and the before-training check on approved samples. */
+export async function getModelMetrics(refresh = false) {
+  const { data } = await client.get('/model-metrics', { timeout: 45000, params: refresh ? { refresh: 1 } : {} });
+  return data;
+}
+
+export async function evaluateModelOnApproved(perClass) {
+  const { data } = await client.post('/model-metrics/evaluate', perClass ? { per_class: perClass } : {}, { timeout: 60000 });
+  return data;
+}

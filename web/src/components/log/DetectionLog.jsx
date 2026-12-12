@@ -37,6 +37,7 @@ function statusLabel(status) {
   if (status === 'Present') return 'Still Present';
   if (status === 'Detected') return 'Waste Detected';
   if (status === 'Confirmed Cleaned') return 'No Longer Visible';
+  if (status === 'Cleaning Verified') return 'Cleaning Verified (BSI, live feed) · still in camera view';
   return status || '';
 }
 
@@ -255,12 +256,21 @@ function visibleLiveBoxes(boxes, meta, cameraId, minConf) {
  * row leaves only when Waste Detections marks it No Longer Visible, so the
  * log and the table always show the same records.
  */
-function rowsFromLiveBoxes(boxes, presentRows, cameraId, knownMaxId) {
+function rowsFromLiveBoxes(boxes, presentRows, cameraId, knownMaxId, verifiedById) {
   const rows = presentRows.map((row) => ({ ...row, status: 'Present' }));
   const seen = new Set(rows.map((row) => Number(row.id)));
   boxes.forEach((box) => {
     const id = Number(box?.detection_id);
     if (!Number.isInteger(id) || id <= 0 || seen.has(id)) return;
+    // Cleaning Verified by the BSI but the camera still sees it: show the
+    // record's real status, never "Still Present".
+    const verified = verifiedById?.get(id);
+    if (verified) {
+      seen.add(id);
+      const track = box.track_id != null ? String(box.track_id) : null;
+      rows.push({ ...verified, status: 'Cleaning Verified', subtitle: track ? `Track ${track}` : verified.subtitle });
+      return;
+    }
     // Not in the Present list: either saved after the last refresh, or
     // already No Longer Visible. Only a new save is shown.
     if (id <= knownMaxId) return;
@@ -296,6 +306,10 @@ export default function DetectionLog() {
   const detectionOn = useCameraStore((s) => s.detectionOn);
   const streamStatus = useCameraStore((s) => s.streamStatus);
   const [savedPresent, setSavedPresent] = useState([]);
+  // Records the BSI already made Cleaning Verified (still tracked on camera),
+  // and the newest saved record id, so old records are never shown as new saves.
+  const [verifiedRows, setVerifiedRows] = useState([]);
+  const [newestKnownId, setNewestKnownId] = useState(0);
   const [liveLoading, setLiveLoading] = useState(false);
   const reloadPresentRef = useRef(() => {});
   const gridIds = camerasInGrid(cameras).map((camera) => String(camera.id));
@@ -304,11 +318,13 @@ export default function DetectionLog() {
   useEffect(() => {
     if (!detectionOn || watchCameras.length === 0) {
       setSavedPresent([]);
+      setVerifiedRows([]);
       setLiveLoading(false);
       return undefined;
     }
     let cancelled = false;
     let running = false;
+    let tick = 0;
     const allowed = new Set(watchCameras.map((id) => id.toUpperCase()));
     const loadPresent = ({ silent } = {}) => {
       if (running) return Promise.resolve();
@@ -317,13 +333,33 @@ export default function DetectionLog() {
       const params = gridView
         ? { status: 'Present' }
         : { camera_id: watchCameras[0], status: 'Present' };
-      return listDetections(gridView ? 100 : 50, params)
-        .then((list) => {
+      const verifiedParams = gridView
+        ? { status: 'Cleaning Verified' }
+        : { camera_id: watchCameras[0], status: 'Cleaning Verified' };
+      // Verified records and the newest id change rarely: every third tick (6 s).
+      const extra = tick % 3 === 0;
+      tick += 1;
+      const asList = (list) => (Array.isArray(list) ? list : list?.data ?? []);
+      return Promise.all([
+        listDetections(gridView ? 100 : 50, params),
+        extra ? listDetections(50, verifiedParams).catch(() => null) : Promise.resolve(null),
+        extra ? listDetections(1).catch(() => null) : Promise.resolve(null),
+      ])
+        .then(([list, verified, newest]) => {
           if (cancelled) return;
-          const rows = Array.isArray(list) ? list : list?.data ?? [];
+          const rows = asList(list);
           setSavedPresent(rows.filter((row) => (
             row?.status === 'Present' && allowed.has(String(row?.camera_id || '').toUpperCase())
           )));
+          if (verified) {
+            setVerifiedRows(asList(verified).filter((row) => (
+              row?.status === 'Cleaning Verified' && allowed.has(String(row?.camera_id || '').toUpperCase())
+            )));
+          }
+          if (newest) {
+            const top = asList(newest).reduce((max, row) => Math.max(max, Number(row?.id) || 0), 0);
+            if (top) setNewestKnownId(top);
+          }
         })
         .catch(() => {
           if (!cancelled) setSavedPresent([]);
@@ -349,7 +385,7 @@ export default function DetectionLog() {
 
   // A box the detector just saved (80%+) is not in the Present list yet:
   // refresh now so the log and Waste Detections pick it up together.
-  const knownMaxIdForReload = savedPresent.reduce((max, row) => Math.max(max, Number(row?.id) || 0), 0);
+  const knownMaxIdForReload = savedPresent.reduce((max, row) => Math.max(max, Number(row?.id) || 0), newestKnownId);
   const liveSavedIds = (gridView
     ? Object.values(overlaysByCamera || {}).flatMap((overlay) => overlay?.boxes || [])
     : overlayBoxes || []
@@ -369,7 +405,8 @@ export default function DetectionLog() {
     Number.isInteger(Number(row?.id))
     && String(row.camera_id || '').toUpperCase() === String(cameraId).toUpperCase()
   ));
-  const knownMaxId = savedPresent.reduce((max, row) => Math.max(max, Number(row?.id) || 0), 0);
+  const knownMaxId = savedPresent.reduce((max, row) => Math.max(max, Number(row?.id) || 0), newestKnownId);
+  const verifiedById = new Map(verifiedRows.map((row) => [Number(row.id), row]));
   let rows = [];
   if (detectionOn && watchCameras.length && !cameraDisconnected) {
     if (gridView) {
@@ -383,7 +420,7 @@ export default function DetectionLog() {
           overlay?.meta?.hudConf ?? hudConf,
         );
         const presentRows = presentByCamera(cameraId);
-        rows = rows.concat(rowsFromLiveBoxes(boxes, presentRows, cameraId, knownMaxId));
+        rows = rows.concat(rowsFromLiveBoxes(boxes, presentRows, cameraId, knownMaxId, verifiedById));
       });
       // One record is one row.
       const seenIds = new Set();
@@ -402,12 +439,14 @@ export default function DetectionLog() {
       );
       const presentRows = presentByCamera(activeCameraId);
       rows = overlayKnown && streamStatus === 'LIVE'
-        ? rowsFromLiveBoxes(liveBoxes, presentRows, activeCameraId, knownMaxId)
+        ? rowsFromLiveBoxes(liveBoxes, presentRows, activeCameraId, knownMaxId, verifiedById)
         : [];
     }
   }
   const snapshot = logSnapshot(rows);
-  const presentCount = rows.length;
+  // Still Present counts only records not yet cleaned; verified ones still in view are listed but not counted.
+  const presentCount = rows.filter((row) => row.status === 'Present').length;
+  const verifiedInView = rows.length - presentCount;
   const camsWithWaste = [...new Set(rows.map((row) => row.camera_id).filter(Boolean))];
   const viewLabel = gridView ? (gridIds.join(' and ') || 'the grid') : activeCameraId;
   const areaText = watchCameras.length === 0
@@ -418,16 +457,18 @@ export default function DetectionLog() {
       }.`
       : cameraDisconnected
         ? `${activeCameraId} is not updating. Live tracking cannot mark the scene clean until the stream is back.`
-        : presentCount > 0
-          ? (gridView
+        : rows.length > 0
+          ? `${gridView
             ? `Waste is in view on ${camsWithWaste.join(' and ') || viewLabel}.`
-            : `Waste is in view on ${activeCameraId}.`)
+            : `Waste is in view on ${activeCameraId}.`}${verifiedInView > 0
+            ? ` ${verifiedInView} of ${rows.length} already Cleaning Verified by the BSI.`
+            : ''}`
           : liveLoading && !(gridView ? watchCameras.some((id) => overlaysByCamera[id]) : overlayKnown)
             ? 'Loading live detections…'
             : `No waste currently in view on ${viewLabel}.`;
   const areaHint = !detectionOn
     ? 'Turn detection on to see waste here as it appears. When an object leaves the camera, it is marked No Longer Visible (not verified as cleaned) and leaves this log. Historical records stay in Waste Detections.'
-    : 'A detection stays here while it is still in the camera frame. When it leaves the view it is marked No Longer Visible in Waste Detections. That is inferred from the camera; only an inspector or administrator can mark Cleaning Verified.';
+    : 'A detection stays here while it is still in the camera frame. When it leaves the view it is marked No Longer Visible in Waste Detections (inferred from the camera, not cleaning). Cleaning Verified is set only when the BSI checks the live camera feed and verifies the implementor’s collection report, and it stays verified even if the camera still sees the object.';
   const emptyText = !detectionOn
     ? 'Detection is off. No live detections will appear until you turn detection on.'
     : cameraDisconnected
@@ -513,7 +554,7 @@ export default function DetectionLog() {
           return (
             <article
               key={d.id}
-              className={`det${sev ? ` ${sev}` : ''} ik-${kind}`}
+              className={`det${sev ? ` ${sev}` : ''} ik-${kind}${d.status === 'Cleaning Verified' ? ' is-cleaning-verified' : ''}`}
             >
               <div className={`det-icon ik-${kind}`} title={category}>
                 <WasteIcon kind={kind} />

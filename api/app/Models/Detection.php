@@ -17,7 +17,7 @@ class Detection extends Model
      *   Detected           saved by hand            -> "Waste Detected"
      *   Present            seen by a camera         -> "Waste Detected", then "Still Present"
      *   No Longer Visible  left the camera view     (inferred, NOT cleaning)
-     *   Cleaning Verified  checked by an inspector / administrator (who + when stored)
+     *   Cleaning Verified  the implementor reported Collected and the BSI verified it on the live feed (cleaning task; BSI + time stored)
      *   Ignored            hidden
      */
     public const DETECTED = 'Detected';
@@ -45,6 +45,7 @@ class Detection extends Model
         'removal_reason',
         'cleaning_verified_by',
         'cleaning_verified_at',
+        'cleaning_task_id',
         'object_key',
         'status',
         'moved_to_review',
@@ -123,6 +124,12 @@ class Detection extends Model
         return $query->where('moved_to_review', false);
     }
 
+    /** The cleaning task (incident) whose photo verified this record. */
+    public function cleaningTask(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(CleaningTask::class);
+    }
+
     /** The person who verified the cleaning. */
     public function verifier(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
@@ -189,6 +196,12 @@ class Detection extends Model
             'status_label' => $this->statusLabel(),
             'cleaning_verified_at' => $this->cleaning_verified_at?->format('Y-m-d H:i:s'),
             'cleaning_verified_by' => $this->cleaning_verified_by ? $this->verifier?->name : null,
+            // Cleaning evidence: the implementor's photo from the cleaning task.
+            'cleaning_task_id' => $this->cleaning_task_id,
+            'cleaning_photo_url' => $this->cleaning_task_id && $this->cleaningTask?->photo_path
+                ? '/storage/'.$this->cleaningTask->photo_path
+                : null,
+            'cleaning_note' => $this->cleaning_task_id ? $this->cleaningTask?->resident_note : null,
             // Model training metadata (Local 1 + Local 2 merged). Null on legacy rows.
             'training_dataset' => $this->training_dataset,
             'training_model' => $this->training_model,

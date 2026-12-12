@@ -80,7 +80,7 @@ export default function ReportFormTables({ data, reportNumber }) {
                 <td className="rf-num"><b>{fmt(data.statistics.notVisible)}</b></td>
               </tr>
               <tr>
-                <td title="Confirmed on site by the Barangay Sanitary Inspector or an administrator">Cleaning verified</td>
+                <td title="Implementor reported Collected; the BSI verified it on the live camera feed">Cleaning verified</td>
                 <td className="rf-num"><b>{fmt(data.statistics.verified)}</b></td>
               </tr>
             </tbody>

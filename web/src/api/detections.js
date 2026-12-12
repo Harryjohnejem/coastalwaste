@@ -28,7 +28,7 @@ function takePerClass(rows, cap) {
 export async function listDetections(limit = 50, params = {}, config = {}) {
   const cap = Math.min(Math.max(Number(limit) || 50, 1), 1000);
   const perClass = params?.per_class === 1 || params?.per_class === '1';
-  const filtered = Boolean(params?.status || params?.camera_id);
+  const filtered = Boolean(params?.status || params?.camera_id || params?.date);
   try {
     const { data } = await client.get('/detections', {
       params: { limit: cap, ...params },
@@ -92,11 +92,5 @@ export async function getComposition(range = '24h') {
 
 export async function getTrends() {
   const { data } = await client.get('/stats/trends');
-  return data;
-}
-
-/** Mark records as physically cleaned (Barangay Sanitary Inspector / administrator only). */
-export async function verifyCleaning(ids) {
-  const { data } = await client.post('/detections/verify-cleaning', { ids }, { timeout: 60000 });
   return data;
 }

@@ -29,6 +29,30 @@ export const useWasteLoadStore = create((set, get) => ({
         }
       });
     }
+    if (prev) {
+      // The implementor reported Collected (BSI must check the live feed), or the
+      // BSI verified it: the incident is now Cleaning Verified.
+      const was = Object.fromEntries((prev.cameras || []).map((c) => [c.code, c.cleaning]));
+      (next.cameras || []).forEach((c) => {
+        const now = c.cleaning;
+        const before = was[c.code];
+        if (now?.status === 'Collected') {
+          if (before && before.id === now.id && before.status === now.status) return;
+          notice.warning(
+            `Collected · awaiting BSI check · ${c.code}`,
+            `Task #${now.id} was reported collected. Check the live feed, then Verify cleaning on the Main Dashboard.`,
+          );
+          return;
+        }
+        if (now?.status !== 'Cleaning Verified') return;
+        if (before && before.id === now.id && before.status === now.status) return;
+        if (!before && !now.verified_at) return;
+        notice.success?.(
+          `Cleaning Verified · ${c.code}`,
+          `${now.verified_by || 'The BSI'} verified task #${now.id} on the live camera feed.`,
+        );
+      });
+    }
     set({ load: next });
   },
 
