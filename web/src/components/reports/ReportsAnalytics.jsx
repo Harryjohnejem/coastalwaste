@@ -353,7 +353,6 @@ export default function ReportsAnalytics() {
       monitoringPeriod,
       html: buildOfficialReportHtml({
         reportNumber,
-        reportType: 'Summary',
         generatedBy,
         // The camera chosen in the filter (All Cameras = every camera).
         cameras: cameraFilter === 'All Cameras'
@@ -363,7 +362,6 @@ export default function ReportsAnalytics() {
         remarks: notes.observation,
         recommendations: notes.recommendation,
         stats,
-        composition: comp,
         detections: periodDetections,
       }),
     };

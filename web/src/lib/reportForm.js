@@ -8,8 +8,15 @@ import { createReport } from '../api/reports';
 function datasetClasses() {
   return WASTE_CLASSES.filter((name) => !LIVE_EXCLUDED_CLASSES.includes(name));
 }
-/** Dates listed by name on the form; older dates are summed in one row so it fits one long bond page. */
-const DATE_ROW_COUNT = 3;
+/** Month rows on the form; older months are summed in one row so it fits one long bond page. */
+const MONTH_ROW_COUNT = 12;
+
+const BSI_TITLE = 'Barangay Sanitary Inspector';
+const REPORT_LOCATION = 'Paco Beach, Barangay Gracia';
+const OBSERVATION_HINT =
+  'Observations regarding the monitoring results, detected waste trends, or notable incidents during the selected monitoring period may be recorded here by the Barangay Sanitary Inspector.';
+const RECOMMENDATION_HINT =
+  'Recommendations for coastal waste management, clean-up activities, and monitoring improvements may be provided here by the Barangay Sanitary Inspector.';
 
 const REPORT_FOOTER =
   'This report contains all waste detections recorded during the selected monitoring period. For additional details, captured images, and interactive analytics, please access the Coastal Waste Monitoring and Reporting System dashboard.';
@@ -265,115 +272,99 @@ export function nextReportNumber() {
   return `CWMR-${y}${m}${day}-${t}`;
 }
 
-const REPORT_CSS = `
-  /* Margin 0 leaves no room for the browser's own header/footer (about:blank, 1/1); the 8 mm is padding instead. */
-  @page { size: 8.5in 13in; margin: 0; }
-  * { box-sizing: border-box; }
-  body { font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 11px; margin: 0; padding: 8mm; background: #fff; }
-  .page { width: 190mm; margin: 0 auto; border: 1.5px solid #000; }
-  .page + .page { page-break-before: always; }
-  table { width: 100%; border-collapse: collapse; }
-  td, th { border: 1px solid #000; padding: 2.5px 8px; vertical-align: middle; }
-  .bar { text-align: center; font-weight: 700; letter-spacing: .3px; text-transform: uppercase; }
-  .head { text-align: center; padding: 6px 10px 6px; }
-  .head img { width: 62px; height: 62px; object-fit: contain; display: block; margin: 0 auto 4px; }
-  .loc { font-size: 12px; font-weight: 700; }
-  .sys { font-size: 11px; margin-top: 2px; }
-  .meta { width: 100%; border-collapse: collapse; }
-  .meta td { border: none; padding: 2px 8px 6px; }
-  .meta .left { text-align: left; font-weight: 700; }
-  .meta .right { text-align: right; font-weight: 700; }
-  .bar-green { background: #6aa84f; color: #000; font-size: 12px; padding: 5px 8px; }
-  .bar-blue { background: #6fa8dc; color: #000; font-size: 12px; padding: 5px 8px; }
-  .bar-gray { background: #cccccc; color: #000; font-size: 12px; padding: 5px 8px; }
-  .bar-rose { background: #dd7e6b; color: #000; font-size: 12px; padding: 5px 8px; }
-  .bar-royal { background: #6d9eeb; color: #000; font-size: 12px; padding: 5px 8px; }
-  .sub { text-align: center; font-size: 11px; }
-  .sub-gray { background: #d9d9d9; }
-  .lbl { font-weight: 700; width: 22%; }
-  .val { text-align: center; }
-  .yh th { background: #ffd966; font-size: 10px; text-transform: uppercase; text-align: center; }
-  .num { text-align: center; font-weight: 600; }
-  .empty { height: 22px; }
-  .note { font-size: 9px; font-style: italic; color: #333; padding: 6px 8px; border: none; }
-  .obs { padding: 4px 8px; font-size: 11px; line-height: 1.3; }
-  .hint { display: block; margin-top: 18px; font-size: 9px; font-style: italic; color: #555; }
-  .foot { font-size: 8.5px; font-style: italic; padding: 6px 10px 6px; line-height: 1.35; }
-  @media print { .page { border: 1.5px solid #000; margin: 0; width: auto; } }
-`;
+/** The shared station account is the BSI's, so the form names the position instead of "Admin". */
+function generatedByLabel(name) {
+  const value = String(name || '').trim();
+  return !value || /^(admin|administrator)$/i.test(value) || value.includes('@') ? BSI_TITLE : value;
+}
+
+/** "2026-12" -> "December 2026" */
+function monthText(key) {
+  const d = new Date(`${key}-01T00:00:00`);
+  return Number.isNaN(d.getTime()) ? key : d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+}
+
+/** "Plastic Bottle", "Can" -> "Plastic bottle, can", as on the printed form. */
+function exampleText(names) {
+  return names.map((name, i) => (i === 0 ? name.charAt(0).toUpperCase() + name.slice(1).toLowerCase() : name.toLowerCase())).join(', ');
+}
 
 /**
- * The same numbers as the official form (buildOfficialReportHtml), as plain
- * data for the digital form on the Main Dashboard.
+ * Every number and text of the monitoring report. The digital form on the Main
+ * Dashboard, the printed form and the e-mailed PDF all come from here.
  */
 export function buildReportData({
-  generatedBy = 'Administrator',
+  generatedBy,
   cameras,
   monitoringPeriod,
   remarks,
   recommendations,
   stats = {},
-  composition = [],
   detections = [],
 }) {
   const now = new Date();
   const list = (detections || []).filter((d) => datasetClassOf(d));
   const avg = avgConfidence(detections);
-  const totals = classCounts(list);
-  (composition || []).forEach((c) => {
-    const key = datasetClassOf({ class: c.label });
-    if (!key || !datasetClasses().includes(key) || totals[key]) return;
-    if (c.count) totals[key] = Number(c.count) || 0;
-  });
   const categoryTotals = categoryCounts(list);
   const grand = Object.values(categoryTotals).reduce((s, n) => s + (n || 0), 0);
   const period = monitoringPeriod
     || now.toLocaleDateString('en-PH', { month: 'long', day: 'numeric', year: 'numeric' });
   const auto = buildMonitoringNotes(list, { periodLabel: period });
-
-  const examples = {};
-  PARENT_CATEGORIES.forEach((category) => {
-    examples[category] = datasetClasses().filter((name) => CATEGORY_BY_CLASS[name] === category);
-  });
-  list.forEach((d) => {
-    const category = parentCategoryOf(d);
-    const name = datasetClassOf(d);
-    if (!category || !name) return;
-    const row = examples[category] || (examples[category] = []);
-    if (!row.some((item) => item.toLowerCase() === name.toLowerCase())) row.push(name);
-  });
-
   const categories = namesInOrder(PARENT_CATEGORIES, categoryTotals, { onlyPositiveExtras: true });
-  const byDate = {};
+
+  // Common examples: the classes the detector records, plus any other class found in the records.
+  const examples = Object.fromEntries(categories.map((category) => [
+    category,
+    datasetClasses().filter((name) => CATEGORY_BY_CLASS[name] === category),
+  ]));
+  const byMonth = {};
   list.forEach((d) => {
-    const key = detectionDateKey(d);
     const category = parentCategoryOf(d);
-    if (!key || !category) return;
-    if (!byDate[key]) byDate[key] = categoryCounts([]);
-    byDate[key][category] = (byDate[key][category] || 0) + qty(d);
+    if (!category) return;
+    const name = datasetClassOf(d);
+    const known = examples[category] || (examples[category] = []);
+    if (!known.some((item) => item.toLowerCase() === name.toLowerCase())) known.push(name);
+    const key = detectionDateKey(d).slice(0, 7);
+    if (!byMonth[key]) byMonth[key] = {};
+    byMonth[key][category] = (byMonth[key][category] || 0) + qty(d);
   });
-  const dates = Object.keys(byDate).sort().reverse().map((date) => ({
-    date,
-    counts: byDate[date],
-    total: categories.reduce((s, c) => s + (byDate[date][c] || 0), 0),
-  }));
+
+  // Oldest to newest. Too many months: the latest ones, after one "Earlier" row,
+  // so TOTAL still covers every month.
+  const keys = Object.keys(byMonth).sort();
+  const shown = keys.length <= MONTH_ROW_COUNT ? keys : keys.slice(keys.length - (MONTH_ROW_COUNT - 1));
+  const earlier = keys.slice(0, keys.length - shown.length);
+  const monthRow = (label, monthKeys) => {
+    const counts = Object.fromEntries(categories.map((category) => [
+      category,
+      monthKeys.reduce((sum, key) => sum + (byMonth[key][category] || 0), 0),
+    ]));
+    return { label, counts, total: Object.values(counts).reduce((sum, n) => sum + n, 0) };
+  };
+  const months = shown.map((key) => monthRow(monthText(key), [key]));
+  const totals = classCounts(list);
+  if (earlier.length) months.unshift(monthRow(`Earlier (${earlier.length} month${earlier.length === 1 ? '' : 's'})`, earlier));
 
   return {
-    info: {
-      cameras: cameraList(detections, cameras),
-      location: 'Paco Beach, Barangay Gracia',
-      period,
-      generatedAt: now.toLocaleString('en-PH', { dateStyle: 'long', timeStyle: 'short' }),
-      generatedBy: generatedBy || 'Administrator',
-      averageConfidence: avg != null ? `${avg}%` : '—',
-      duration: durationLabel(detections),
-    },
+    cameras: cameraList(detections, cameras),
+    location: REPORT_LOCATION,
+    // The place has its own cell, so it is not repeated in the period.
+    period: period.replace(`${REPORT_LOCATION} · `, ''),
+    generatedAt: now.toLocaleString('en-PH', { dateStyle: 'long', timeStyle: 'short' }),
+    generatedBy: generatedByLabel(generatedBy),
+    averageConfidence: avg != null ? `${avg}%` : '—',
+    duration: durationLabel(detections),
+    categories,
     summary: categories.map((category) => ({
       category,
-      classifications: examples[category] || [],
+      examples: exampleText(examples[category] || []),
       total: categoryTotals[category] || 0,
     })),
     grandTotal: grand,
+    today: Number(stats.detections ?? 0),
+    events: list.length,
+    months,
+    // Shown only on the digital form (Main Dashboard).
     classes: namesInOrder(datasetClasses(), totals, { onlyPositiveExtras: true }).map((name) => ({
       name,
       category: CATEGORY_BY_CLASS[name]
@@ -381,216 +372,129 @@ export function buildReportData({
         || '',
       count: totals[name] || 0,
     })),
-    statistics: {
-      records: grand,
-      events: list.length,
-      notVisible: list.filter((d) => d.status === 'No Longer Visible' || d.status === 'Confirmed Cleaned').length,
-      verified: list.filter((d) => d.status === 'Cleaning Verified').length,
-      today: Number(stats.detections ?? 0),
-      allTime: Number(stats.total_detections ?? grand),
-    },
-    categories,
-    dates,
+    allTime: Number(stats.total_detections ?? grand),
+    notVisible: list.filter((d) => d.status === 'No Longer Visible' || d.status === 'Confirmed Cleaned').length,
+    verified: list.filter((d) => d.status === 'Cleaning Verified').length,
     observations: remarks || auto.observation,
     recommendations: recommendations || auto.recommendation,
   };
 }
 
-export function buildOfficialReportHtml({
-  reportNumber,
-  generatedBy = 'Barangay Sanitary Inspector',
-  cameras,
-  monitoringPeriod,
-  remarks,
-  recommendations,
-  stats = {},
-  composition = [],
-  detections = [],
-}) {
-  const now = new Date();
-  const generatedAt = now.toLocaleString('en-PH', { dateStyle: 'long', timeStyle: 'short' });
-  const period =
-    monitoringPeriod ||
-    now.toLocaleDateString('en-PH', { month: 'long', day: 'numeric', year: 'numeric' });
-  const avg = avgConfidence(detections);
-  const avgLabel = avg != null ? `${avg}%` : '—';
-  const cams = cameraList(detections, cameras);
-  const duration = durationLabel(detections);
-  const list = (detections || []).filter((d) => datasetClassOf(d));
-  const events = list.length;
-  const totals = classCounts(list);
-  (composition || []).forEach((c) => {
-    const key = datasetClassOf({ class: c.label });
-    // Only real waste classes; category totals like "Plastic" are not rows here.
-    if (!key || !datasetClasses().includes(key) || totals[key]) return;
-    if (c.count) totals[key] = Number(c.count) || 0;
-  });
-  const grand = Object.values(categoryCounts(list)).reduce((s, name) => s + (name || 0), 0);
-  const notVisibleCount = list.filter((d) => d.status === 'No Longer Visible' || d.status === 'Confirmed Cleaned').length;
-  const verifiedCount = list.filter((d) => d.status === 'Cleaning Verified').length;
-  const today = Number(stats.detections ?? 0);
-  const allTime = Number(stats.total_detections ?? grand);
+/** Styles of the printed form. */
+const REPORT_SHEET_CSS = `
+  .cwr, .cwr * { box-sizing: border-box; }
+  .cwr { font-family: Arial, Helvetica, sans-serif; color: #000; background: #fff; font-size: 10.5px; line-height: 1.3; }
+  .cwr table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0 0 14px; }
+  .cwr td, .cwr th { border: 1px solid #000; padding: 2.5px 5px; vertical-align: middle; color: #000; font-size: 10.5px; overflow-wrap: break-word; }
+  .cwr th { font-weight: 700; text-align: center; }
+  .cwr-head { text-align: center; padding-bottom: 6px; font-weight: 700; font-size: 11.5px; line-height: 1.5; }
+  .cwr-head img { width: 104px; height: 104px; display: block; margin: 0 auto 6px; }
+  .cwr .cwr-bar { text-align: center; font-weight: 700; font-size: 11px; padding: 3px 5px; }
+  .cwr .cwr-green { background: #6aa84f; }
+  .cwr .cwr-blue { background: #6fa8dc; }
+  .cwr .cwr-rose { background: #dd7e6b; }
+  .cwr .cwr-royal { background: #6d9eeb; }
+  .cwr .cwr-gray { background: #cccccc; }
+  .cwr .cwr-yellow th { background: #ffcf5c; }
+  .cwr .cwr-light th { background: #d9d9d9; }
+  .cwr .cwr-label { font-weight: 700; }
+  .cwr .cwr-center { text-align: center; }
+  .cwr .cwr-widths td { height: 0; padding: 0; border: 0; font-size: 0; line-height: 0; }
+  .cwr .cwr-total td { font-weight: 700; }
+  .cwr .cwr-text { height: 52px; vertical-align: top; border-bottom: 0; padding: 5px; line-height: 1.4; }
+  .cwr .cwr-hint { border-top: 0; font-style: italic; font-size: 9px; padding: 2px 5px 3px; }
+  .cwr-foot { font-weight: 700; font-style: italic; font-size: 9.5px; line-height: 1.4; }
+`;
 
-  const auto = buildMonitoringNotes(list, { periodLabel: period });
-  const rec = recommendations || auto.recommendation;
-  const remarkText = remarks || auto.observation;
-  const logoUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/brgy-gracia-seal.jpg`
-      : '/brgy-gracia-seal.jpg';
+const PAGE_CSS = `
+  /* Margin 0 leaves no room for the browser's own header/footer (about:blank, 1/1); the padding is the margin instead. */
+  @page { size: 8.5in 13in; margin: 0; }
+  body { margin: 0; padding: 9mm 12mm; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cwr { max-width: 192mm; margin: 0 auto; }
+`;
 
-  const categoryTotals = categoryCounts(list);
-  const categoryExamples = {};
-  list.forEach((detection) => {
-    const category = parentCategoryOf(detection);
-    const name = datasetClassOf(detection);
-    if (!category || !name) return;
-    const current = categoryExamples[category] || [];
-    if (!current.some((item) => item.toLowerCase() === name.toLowerCase())) current.push(name);
-    categoryExamples[category] = current;
-  });
-  PARENT_CATEGORIES.forEach((category) => {
-    const official = datasetClasses().filter((name) => CATEGORY_BY_CLASS[name] === category);
-    const extra = categoryExamples[category] || [];
-    extra.forEach((name) => {
-      if (!official.some((item) => item.toLowerCase() === name.toLowerCase())) official.push(name);
-    });
-    categoryExamples[category] = official;
-  });
-  const summaryRows = namesInOrder(PARENT_CATEGORIES, categoryTotals, { onlyPositiveExtras: true }).map(
-    (category) =>
-      `<tr><td>${esc(category)}</td><td colspan="3">${esc((categoryExamples[category] || []).join(', '))}</td><td colspan="2" class="num">${categoryTotals[category] || 0}</td></tr>`,
-  ).join('');
-  const classRows = namesInOrder(datasetClasses(), totals, { onlyPositiveExtras: true }).map((name) => {
-    const category = CATEGORY_BY_CLASS[name]
-      || list.map((detection) => (datasetClassOf(detection) === name ? parentCategoryOf(detection) : '')).find(Boolean)
-      || '';
-    return `<tr><td colspan="3">${esc(name)}</td><td>${esc(category)}</td><td colspan="2" class="num">${totals[name] || 0}</td></tr>`;
-  }).join('');
+/**
+ * Column widths: <col> for the browser, plus a zero-height row of cells,
+ * because the PDF library for e-mail (Dompdf) only reads widths from cells.
+ */
+function columns(widths) {
+  return `<colgroup>${widths.map((w) => `<col style="width:${w}%" />`).join('')}</colgroup>
+      <tr class="cwr-widths">${widths.map((w) => `<td style="width:${w}%"></td>`).join('')}</tr>`;
+}
 
-  // The form is 6 columns wide. Up to 4 categories fit as columns (new ones show
-  // even at 0); with more, only categories that have records in this report.
-  const DATE_CATEGORIES = PARENT_CATEGORIES.length <= 4
-    ? [...PARENT_CATEGORIES]
-    : PARENT_CATEGORIES.filter((category) => (categoryTotals[category] || 0) > 0).slice(0, 4);
-  const DATE_SPAN = Math.max(1, 6 - DATE_CATEGORIES.length - 1);
-  const byDate = {};
-  list.forEach((d) => {
-    const key = detectionDateKey(d);
-    const category = parentCategoryOf(d);
-    if (!category || !DATE_CATEGORIES.includes(category)) return;
-    if (!byDate[key]) byDate[key] = categoryCounts([]);
-    byDate[key][category] += qty(d);
-  });
-  const allDateKeys = Object.keys(byDate).filter(Boolean).sort();
-  // Up to 3 date rows fit: all dates when there are 3 or fewer, otherwise the
-  // 2 latest plus one "Earlier" row (so TOTAL still covers every date).
-  const shown = allDateKeys.length <= DATE_ROW_COUNT ? allDateKeys.length : DATE_ROW_COUNT - 1;
-  const dateKeys = allDateKeys.slice(allDateKeys.length - shown);
-  const earlierKeys = allDateKeys.slice(0, allDateKeys.length - shown);
-  if (earlierKeys.length) {
-    const label = `Earlier (${earlierKeys.length} day${earlierKeys.length === 1 ? '' : 's'})`;
-    byDate[label] = categoryCounts([]);
-    earlierKeys.forEach((key) => {
-      DATE_CATEGORIES.forEach((category) => { byDate[label][category] += byDate[key][category] || 0; });
-    });
-    dateKeys.unshift(label);
-  }
-  const dateTotals = categoryCounts([]);
-  const dateRows = dateKeys
-    .map((key) => {
-      const row = byDate[key];
-      const empty = !key || !row;
-      if (!empty) DATE_CATEGORIES.forEach((category) => { dateTotals[category] += row[category] || 0; });
-      const total = empty ? 0 : DATE_CATEGORIES.reduce((s, category) => s + (row[category] || 0), 0);
-      return `<tr>
-        <td colspan="${DATE_SPAN}">${esc(key || '')}</td>
-        ${DATE_CATEGORIES.map((category) => `<td class="num">${empty ? '' : row[category] || 0}</td>`).join('')}
-        <td class="num">${empty ? '' : total}</td>
-      </tr>`;
-    })
-    .join('');
-  const dateGrand = DATE_CATEGORIES.reduce((s, category) => s + dateTotals[category], 0);
+function textSection(title, tone, text, hint) {
+  return `<table>
+      <tr><td class="cwr-bar cwr-${tone}">${title}</td></tr>
+      <tr><td class="cwr-text">${esc(text)}</td></tr>
+      <tr><td class="cwr-hint">${esc(hint)}</td></tr>
+    </table>`;
+}
 
+/** The printed form itself, from buildReportData(). Every value is escaped. */
+function buildReportSheetHtml(data, reportNumber) {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const number = (n) => Number(n || 0).toLocaleString('en-US');
+  const four = columns([17, 33, 22, 28]);
+  const row = (a, av, b, bv, labelClass = '') =>
+    `<tr><td class="${labelClass}">${a}</td><td class="cwr-center">${esc(av)}</td><td class="${labelClass}">${b}</td><td class="cwr-center">${esc(bv)}</td></tr>`;
+  const { categories } = data;
+  const cells = (counts) => categories.map((c) => `<td class="cwr-center">${number(counts[c])}</td>`).join('');
+  const totals = Object.fromEntries(data.summary.map((s) => [s.category, s.total]));
+  const monthColumns = columns([22, ...categories.map(() => 60 / categories.length), 18]);
+
+  return `<div class="cwr">
+    <div class="cwr-head">
+      <img src="${esc(origin)}/brgy-gracia-seal.jpg" alt="Barangay Gracia seal" />
+      <div>Barangay Gracia • Paco Beach • Tagoloan, Misamis Oriental</div>
+      <div>Computer Vision-Based Coastal Waste Monitoring and Reporting System</div>
+    </div>
+    <table>${columns([72, 28])}
+      <tr><td class="cwr-bar cwr-gray">Generated Monitoring Report</td><td class="cwr-bar cwr-gray">Report No. : ${esc(reportNumber)}</td></tr>
+    </table>
+    <table>${four}
+      <tr><td colspan="4" class="cwr-bar cwr-green">MONITORING INFORMATION</td></tr>
+      ${row('Camera ID', data.cameras, 'Monitoring Location', data.location, 'cwr-label')}
+      ${row('Monitoring Period', data.period, 'Date Generated', data.generatedAt, 'cwr-label')}
+      ${row('Generated By', data.generatedBy, 'Report ID', reportNumber, 'cwr-label')}
+      ${row('Average Confidence', data.averageConfidence, 'Monitoring Duration', data.duration, 'cwr-label')}
+    </table>
+    <table>${columns([17, 55, 28])}
+      <tr><td colspan="3" class="cwr-bar cwr-blue">WASTE DETECTION SUMMARY</td></tr>
+      <tr class="cwr-yellow"><th>Waste Category</th><th>Common Examples</th><th>Total Detections</th></tr>
+      ${data.summary.map((s) => `<tr><td>${esc(s.category)}</td><td>${esc(s.examples)}</td><td class="cwr-center">${number(s.total)}</td></tr>`).join('')}
+      <tr class="cwr-total"><td colspan="2">GRAND TOTAL</td><td class="cwr-center">${number(data.grandTotal)}</td></tr>
+    </table>
+    <table>${four}
+      <tr><td colspan="4" class="cwr-bar cwr-rose">DETECTION STATISTICS</td></tr>
+      <tr class="cwr-light"><th>Description</th><th>Value</th><th>Description</th><th>Value</th></tr>
+      ${row('Total Detections', number(data.grandTotal), 'Average Confidence', data.averageConfidence)}
+      ${row("Today's Detections", number(data.today), 'Detection Events', number(data.events))}
+      ${row('Monitoring Duration', data.duration, 'Camera Used', data.cameras)}
+    </table>
+    <table>${monthColumns}
+      <tr><td colspan="${categories.length + 2}" class="cwr-bar cwr-green">DETECTION SUMMARY BY MONTH</td></tr>
+      <tr><th>Month</th>${categories.map((c) => `<th>${esc(c)}</th>`).join('')}<th>Total</th></tr>
+      ${data.months.map((m) => `<tr><td class="cwr-center">${esc(m.label)}</td>${cells(m.counts)}<td class="cwr-center">${number(m.total)}</td></tr>`).join('')
+        || `<tr><td colspan="${categories.length + 2}" class="cwr-center">No dated records in this report.</td></tr>`}
+      <tr class="cwr-total"><td class="cwr-center">TOTAL</td>${cells(totals)}<td class="cwr-center">${number(data.grandTotal)}</td></tr>
+    </table>
+    ${textSection('OBSERVATIONS', 'gray', data.observations, OBSERVATION_HINT)}
+    ${textSection('RECOMMENDATIONS', 'royal', data.recommendations, RECOMMENDATION_HINT)}
+    <div class="cwr-foot">${esc(REPORT_FOOTER)}</div>
+  </div>`;
+}
+
+/** The form as a full page: print, save as PDF, or attach to an e-mail. */
+export function buildOfficialReportHtml({ reportNumber, ...inputs }) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <title>${esc(reportNumber)} — Coastal Waste Monitoring Report</title>
-  <style>${REPORT_CSS}</style>
+  <style>${REPORT_SHEET_CSS}${PAGE_CSS}</style>
 </head>
 <body>
-  <div class="page">
-    <div class="head">
-      <img src="${esc(logoUrl)}" alt="Barangay Gracia seal" />
-      <div class="loc">Barangay Gracia • Paco Beach • Tagoloan, Misamis Oriental</div>
-      <div class="sys">Computer Vision-Based Coastal Waste Monitoring and Reporting System</div>
-    </div>
-    <table class="meta">
-      <tr>
-        <td class="left">Generated Monitoring Report</td>
-        <td class="right">Report No. : ${esc(reportNumber)}</td>
-      </tr>
-    </table>
-    <table>
-      <tr><td colspan="6" class="bar bar-green">MONITORING INFORMATION</td></tr>
-      <tr>
-        <td class="lbl">Camera ID</td><td class="val" colspan="2">${esc(cams)}</td>
-        <td class="lbl">Monitoring Location</td><td class="val" colspan="2">Paco Beach, Barangay Gracia</td>
-      </tr>
-      <tr>
-        <td class="lbl">Monitoring Period</td><td class="val" colspan="2">${esc(period)}</td>
-        <td class="lbl">Date Generated</td><td class="val" colspan="2">${esc(generatedAt)}</td>
-      </tr>
-      <tr>
-        <td class="lbl">Generated By</td><td class="val" colspan="2">${esc(generatedBy || 'Barangay Sanitary Inspector')}</td>
-        <td class="lbl">Report ID</td><td class="val" colspan="2">${esc(reportNumber)}</td>
-      </tr>
-      <tr>
-        <td class="lbl">Average Confidence</td><td class="val" colspan="2">${esc(avgLabel)}</td>
-        <td class="lbl">Monitoring Duration</td><td class="val" colspan="2">${esc(duration)}</td>
-      </tr>
-      <tr><td colspan="6" class="bar bar-blue">WASTE DETECTION SUMMARY</td></tr>
-      <tr class="yh"><th>Waste category</th><th colspan="3">Classifications</th><th colspan="2">Total detections</th></tr>
-      ${summaryRows}
-      <tr><td colspan="4"><b>GRAND TOTAL</b></td><td colspan="2" class="num"><b>${grand}</b></td></tr>
-      <tr class="yh"><th colspan="3">Waste classification</th><th>Category</th><th colspan="2">Count</th></tr>
-      ${classRows}
-      <tr><td colspan="6" class="bar bar-rose">DETECTION STATISTICS</td></tr>
-      <tr class="yh"><th>Description</th><th colspan="2">Value</th><th>Description</th><th colspan="2">Value</th></tr>
-      <tr>
-        <td class="lbl">Records in this report</td><td class="val" colspan="2">${esc(grand)}</td>
-        <td class="lbl">Average Confidence</td><td class="val" colspan="2">${esc(avgLabel)}</td>
-      </tr>
-      <tr>
-        <td class="lbl">Today's Detections (database)</td><td class="val" colspan="2">${esc(today)}</td>
-        <td class="lbl">Detection Events</td><td class="val" colspan="2">${esc(events)}</td>
-      </tr>
-      <tr>
-        <td class="lbl">All-time Detections (database)</td><td class="val" colspan="2">${esc(allTime || '—')}</td>
-        <td class="lbl">Monitoring Location</td><td class="val" colspan="2">Paco Beach, Barangay Gracia</td>
-      </tr>
-      <tr>
-        <td class="lbl">No Longer Visible (inferred)</td><td class="val" colspan="2">${esc(notVisibleCount)}</td>
-        <td class="lbl">Cleaning Verified</td><td class="val" colspan="2">${esc(verifiedCount)}</td>
-      </tr>
-      <tr><td colspan="6" class="bar bar-green">DETECTION SUMMARY BY DATE</td></tr>
-      <tr class="yh">
-        <th colspan="${DATE_SPAN}">Date</th>${DATE_CATEGORIES.map((category) => `<th>${esc(category)}</th>`).join('')}<th>Total</th>
-      </tr>
-      ${dateRows || '<tr><td colspan="6" class="val">No dated records in this report.</td></tr>'}
-      <tr>
-        <td colspan="${DATE_SPAN}"><b>TOTAL</b></td>
-        ${DATE_CATEGORIES.map((category) => `<td class="num"><b>${dateTotals[category]}</b></td>`).join('')}
-        <td class="num"><b>${dateGrand}</b></td>
-      </tr>
-      <tr><td colspan="6" class="bar bar-gray">OBSERVATIONS</td></tr>
-      <tr><td colspan="6" class="obs">${esc(remarkText)}</td></tr>
-      <tr><td colspan="6" class="bar bar-royal">RECOMMENDATIONS</td></tr>
-      <tr><td colspan="6" class="obs">${esc(rec)}</td></tr>
-    </table>
-    <div class="foot">${esc(REPORT_FOOTER)}</div>
-  </div>
+  ${buildReportSheetHtml(buildReportData(inputs), reportNumber)}
 </body>
 </html>`;
 }

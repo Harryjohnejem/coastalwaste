@@ -2,7 +2,7 @@ import { getTodayStats } from '../api/detections';
 import { getReportRecords } from '../api/reports';
 import { listCameras } from '../api/cameras';
 import { wideCameras } from './gridCameras';
-import { categoryRows, formatPeriodLabel } from './reportAnalytics';
+import { formatPeriodLabel } from './reportAnalytics';
 import {
   buildMonitoringNotes,
   buildOfficialReportHtml,
@@ -43,12 +43,11 @@ export async function loadReportInputs(generatedBy = 'Administrator') {
     remarks: notes.observation,
     recommendations: notes.recommendation,
     stats: stats || {},
-    composition: categoryRows(detections),
     detections,
   };
 }
 
-/** The digital form on the Main Dashboard (tables). */
+/** The numbers of the digital form on the Main Dashboard. */
 export async function loadReportData(generatedBy) {
   return buildReportData(await loadReportInputs(generatedBy));
 }
@@ -68,7 +67,7 @@ export async function openTodayReportForm(generatedBy = 'Administrator', reportN
 
   try {
     const inputs = await loadReportInputs(generatedBy);
-    const html = buildOfficialReportHtml({ ...inputs, reportNumber: reportNumber || nextReportNumber(), reportType: 'Summary' });
+    const html = buildOfficialReportHtml({ ...inputs, reportNumber: reportNumber || nextReportNumber() });
     win.document.open();
     win.document.write(html);
     win.document.close();
