@@ -11,6 +11,14 @@ streams:
     cam01: rtsp://${TAPO_RTSP_USER}:${TAPO_RTSP_PASS}@${TAPO_HOST}:554/stream1#transport=tcp#timeout=5s
     # Second camera (Paco). Own Camera Account — do not reuse TAPO_* credentials.
     cam02: rtsp://${TAPO2_RTSP_USER}:${TAPO2_RTSP_PASS}@${TAPO2_HOST}:554/stream1#transport=tcp#timeout=5s
+    ipcam01:
+      - rtsp://${TAPO_RTSP_USER}:${TAPO_RTSP_PASS}@${TAPO_HOST}:554/stream1#transport=tcp#timeout=5s
+    ipcam02:
+      - rtsp://${TAPO2_RTSP_USER}:${TAPO2_RTSP_PASS}@${TAPO2_HOST}:554/stream1#transport=tcp#timeout=5s
+    ipcam01_sub:
+      - rtsp://${TAPO_RTSP_USER}:${TAPO_RTSP_PASS}@${TAPO_HOST}:554/stream2#transport=tcp#timeout=5s
+    ipcam02_sub:
+      - rtsp://${TAPO2_RTSP_USER}:${TAPO2_RTSP_PASS}@${TAPO2_HOST}:554/stream2#transport=tcp#timeout=5s
 
 webrtc:
     listen: ":8560"
